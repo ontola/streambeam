@@ -2418,59 +2418,56 @@ class _DevicesSection extends StatelessWidget {
                   : h.addressLabel,
               active: h.online,
               onTap: canTap ? () => onHostTap!(h) : null,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  StatusChip(
-                    // "Offline" during the very first discovery sweep is a
-                    // lie that costs the user an action: a saved host reads as
-                    // offline until mDNS answers, which prompted a
-                    // Wake-on-LAN packet at a machine that was awake all along
-                    // (2026-08-18). Say we're still looking instead.
-                    label: h.online
-                        ? h.needsPairing
-                              ? 'Pair device'
-                              : h.isSaved
-                              ? 'Saved'
-                              : 'Nearby'
-                        : discovering
-                        ? 'Checking…'
-                        : 'Offline',
-                    highlight: h.online,
-                  ),
-                  // Not gated on !online: a sleeping host can linger as
-                  // "Online" in the discovery snapshot (mDNS cache) long
-                  // enough to hide the one button that could wake it —
-                  // observed live 2026-07-19. Waking an awake machine is a
-                  // harmless no-op, so just always offer it.
-                  if (h.isSaved && canWakeSaved && onWakeHost != null)
-                    IconButton(
-                      icon: const Icon(Icons.power_settings_new),
-                      color: theme.colorScheme.primary,
-                      tooltip: 'Wake ${h.name} (Wake-on-LAN)',
-                      onPressed: busy ? null : () => onWakeHost!(h),
-                    ),
-                  if (h.isSaved && onForgetHost != null)
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      tooltip: 'Forget ${h.name}',
-                      onPressed: busy ? null : () => onForgetHost!(h),
-                    )
-                  else if (canTap)
-                    IconButton(
-                      icon: Icon(
-                        h.isSaved && !h.needsPairing
-                            ? Icons.play_circle_fill
-                            : Icons.add_link,
-                      ),
-                      color: theme.colorScheme.primary,
-                      tooltip: h.isSaved && !h.needsPairing
-                          ? 'Watch ${h.name}'
-                          : 'Set up ${h.name}',
-                      onPressed: busy ? null : () => onHostTap!(h),
-                    ),
-                ],
+              status: StatusChip(
+                // "Offline" during the very first discovery sweep is a
+                // lie that costs the user an action: a saved host reads as
+                // offline until mDNS answers, which prompted a
+                // Wake-on-LAN packet at a machine that was awake all along
+                // (2026-08-18). Say we're still looking instead.
+                label: h.online
+                    ? h.needsPairing
+                          ? 'Pair device'
+                          : h.isSaved
+                          ? 'Saved'
+                          : 'Nearby'
+                    : discovering
+                    ? 'Checking…'
+                    : 'Offline',
+                highlight: h.online,
               ),
+              actions: [
+                // Not gated on !online: a sleeping host can linger as
+                // "Online" in the discovery snapshot (mDNS cache) long
+                // enough to hide the one button that could wake it —
+                // observed live 2026-07-19. Waking an awake machine is a
+                // harmless no-op, so just always offer it.
+                if (h.isSaved && canWakeSaved && onWakeHost != null)
+                  IconButton(
+                    icon: const Icon(Icons.power_settings_new),
+                    color: theme.colorScheme.primary,
+                    tooltip: 'Wake ${h.name} (Wake-on-LAN)',
+                    onPressed: busy ? null : () => onWakeHost!(h),
+                  ),
+                if (h.isSaved && onForgetHost != null)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: 'Forget ${h.name}',
+                    onPressed: busy ? null : () => onForgetHost!(h),
+                  )
+                else if (canTap)
+                  IconButton(
+                    icon: Icon(
+                      h.isSaved && !h.needsPairing
+                          ? Icons.play_circle_fill
+                          : Icons.add_link,
+                    ),
+                    color: theme.colorScheme.primary,
+                    tooltip: h.isSaved && !h.needsPairing
+                        ? 'Watch ${h.name}'
+                        : 'Set up ${h.name}',
+                    onPressed: busy ? null : () => onHostTap!(h),
+                  ),
+              ],
             );
           }),
         if (hosts.isNotEmpty &&

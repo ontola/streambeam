@@ -27,14 +27,21 @@ class SectionHeader extends StatelessWidget {
 }
 
 /// One device in a list — a discovered host to watch, or a client connected to
-/// this beam. Highlighted when [active], optionally tappable, with trailing
-/// actions (a status chip, connect/stop/forget buttons).
+/// this beam. Highlighted when [active], optionally tappable, with a [status]
+/// chip and [actions] (connect/wake/forget buttons), or a free-form [trailing].
+///
+/// Responsive: on wide tiles everything sits in one row like a `ListTile`. On
+/// narrow ones (phones) cramming icon, name, address, status and two buttons
+/// into one row squeezed the address down to a 3-line wrap, so the tile
+/// stacks instead: icon + name + address on top, status and actions below.
 class DeviceTile extends StatelessWidget {
   const DeviceTile({
     required this.icon,
     required this.title,
     this.subtitle,
     this.active = false,
+    this.status,
+    this.actions = const [],
     this.trailing,
     this.onTap,
     super.key,
@@ -44,12 +51,32 @@ class DeviceTile extends StatelessWidget {
   final String title;
   final String? subtitle;
   final bool active;
+
+  /// Usually a [StatusChip]. Left of [actions] when wide, bottom-left when narrow.
+  final Widget? status;
+
+  /// Icon/text buttons. Right-aligned in both layouts.
+  final List<Widget> actions;
+
+  /// Extra trailing content, placed after [status] and [actions].
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// Below this tile width the layout stacks into two rows.
+  static const double narrowBreakpoint = 440;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasTrailing =
+        status != null || actions.isNotEmpty || trailing != null;
+    final leading = Icon(
+      icon,
+      color: active
+          ? theme.colorScheme.primary
+          : theme.colorScheme.onSurfaceVariant,
+    );
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -58,18 +85,69 @@ class DeviceTile extends StatelessWidget {
             : theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          enabled: onTap != null,
-          leading: Icon(
-            icon,
-            color: active
-                ? theme.colorScheme.primary
-                : theme.colorScheme.onSurfaceVariant,
-          ),
-          title: Text(title),
-          subtitle: subtitle != null ? Text(subtitle!) : null,
-          trailing: trailing,
-          onTap: onTap,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final narrow =
+                hasTrailing && constraints.maxWidth < narrowBreakpoint;
+            if (!narrow) {
+              return ListTile(
+                enabled: onTap != null,
+                leading: leading,
+                title: Text(title),
+                subtitle: subtitle != null ? Text(subtitle!) : null,
+                trailing: hasTrailing
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ?status,
+                          ...actions,
+                          ?trailing,
+                        ],
+                      )
+                    : null,
+                onTap: onTap,
+              );
+            }
+            // Stacked: the whole card stays one tap target; the ListTile only
+            // lays out the text (and greys it out when not tappable, matching
+            // the wide layout).
+            return InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ListTile(
+                      enabled: onTap != null,
+                      leading: leading,
+                      title: Text(title),
+                      subtitle: subtitle != null
+                          ? Text(
+                              subtitle!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            )
+                          : null,
+                    ),
+                    Padding(
+                      // Line the status up with the title text: ListTile's
+                      // 16px padding + 24px icon + 16px gap.
+                      padding: const EdgeInsets.only(left: 56, right: 8),
+                      child: Row(
+                        children: [
+                          ?status,
+                          const Spacer(),
+                          ...actions,
+                          ?trailing,
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
