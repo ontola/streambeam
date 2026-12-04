@@ -119,6 +119,8 @@ Per-platform beam/watch/control status lives in [PLATFORMS.md](PLATFORMS.md).
 
 ## Decisions log
 
+- 2026-12-04 — **Forward hardware keyboards on touch clients too.** Physical-key capture in the stream player was gated on mouse-first platforms, so a USB/Bluetooth keyboard on an Android phone or tablet never reached the host (only the on-screen key bar did). Capture now runs on every platform; on touch it pauses while the slide-over menu or the on-screen keyboard is open, and held keys are released when either opens.
+
 - 2026-11-05 — **Move the repository to the Ontola organization.** The publisher transferred `joepio/streambeam` to `ontola/streambeam`; GitHub redirects old URLs, but links in the README, docs, site and the app's About/releases links now point at the new home directly. Repository Actions secrets move with a transfer; org-level Actions policy and runner minutes now apply instead of the personal account's.
 
 - 2026-11-05 — **Host streambeam.eu on Netlify.** The user chose Netlify. `netlify.toml` copies `site/` to `_public/`, leaving out the undeployed experimental `view/` viewer, serves `assetlinks.json` as JSON without redirect, marks `/session/` `no-store`, and redirects www to the apex. Added a 404 page, a footer link to `/privacy/` (store privacy policy, added separately) and corrected the landing page's stale iOS status. Netlify site creation and DNS remain manual steps, listed in site/README.md.
