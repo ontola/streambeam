@@ -1,5 +1,6 @@
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:streambeam/src/rust/api.dart';
 import 'package:streambeam/src/rust/frb_generated.dart';
@@ -10,6 +11,11 @@ class _PlaybackApi extends StreambeamFfiApi {
   BigInt frames = BigInt.from(9000);
   bool touch = false;
   final touchFrames = <List<int>>[];
+  final keys = <(int, bool)>[];
+  @override
+  void crateApiSendKey({required int vk, required bool down}) {
+    keys.add((vk, down));
+  }
   @override
   void crateApiSendTouchFrame({
     required List<int> ids,
@@ -46,7 +52,11 @@ class _PlaybackApi extends StreambeamFfiApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Widget player({bool input = false, String hostPlatform = ''}) => MaterialApp(
+Widget player({
+  bool input = false,
+  String hostPlatform = '',
+  bool touch = false,
+}) => MaterialApp(
   home: StreamPlayerScreen(
     status: 'Streaming…',
     statusIsError: false,
@@ -57,7 +67,7 @@ Widget player({bool input = false, String hostPlatform = ''}) => MaterialApp(
     video: const ColoredBox(color: Colors.black),
     inputSupported: input,
     hostPlatform: hostPlatform,
-    touchControls: false,
+    touchControls: touch,
     onStop: () {},
     streamMode: StreamMode.quality,
     onStreamModeChanged: (_) {},
@@ -161,5 +171,27 @@ void main() {
         },
       ),
     );
+  }
+
+  for (final touch in [false, true]) {
+    testWidgets('hardware keyboard keys reach the host (touch: $touch)', (
+      tester,
+    ) async {
+      await withClock(Clock(() => tester.binding.clock.now()), () async {
+        // An Android phone/tablet (touch controls) with a USB or Bluetooth
+        // keyboard must forward keys just like a desktop client.
+        api.keys.clear();
+        api.frames = BigInt.from(100);
+        await tester.pumpWidget(player(input: true, touch: touch));
+        for (var i = 1; i <= 3; i++) {
+          api.frames += BigInt.from(12);
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+        expect(api.keys, [(0x41, true), (0x41, false)]);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    });
   }
 }

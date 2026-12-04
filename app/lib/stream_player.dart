@@ -375,20 +375,22 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen>
   int _diagLastFrames = 0;
   DateTime? _diagLastSampleAt;
 
-  /// Physical-keyboard forwarding (mouse-first platforms): focus node that
-  /// captures keys while streaming, and the VKs currently held remotely so
-  /// they can be released if capture stops mid-press (no stuck keys).
+  /// Physical-keyboard forwarding (all platforms, including a USB/Bluetooth
+  /// keyboard on an Android phone or tablet): focus node that captures keys
+  /// while streaming, and the VKs currently held remotely so they can be
+  /// released if capture stops mid-press (no stuck keys).
   final _streamKeyFocus = FocusNode(debugLabel: 'stream-keys');
   final _pressedVks = <int>{};
 
-  /// Keys keep forwarding with the docked sidebar open — it sits beside the
-  /// video, not over it.
+  /// Keys keep forwarding with the docked sidebar open (it sits beside the
+  /// video, not over it). The touch slide-over menu covers the video, so
+  /// keys pause while it is open.
   bool get _keyForwardingActive =>
       widget.inputSupported &&
-      !widget.touchControls &&
       widget.isStreaming &&
       _hasVideo &&
-      !_keyboardOpen;
+      !_keyboardOpen &&
+      !(widget.touchControls && _menuOpen);
 
   KeyEventResult _onStreamKeyEvent(FocusNode node, KeyEvent event) {
     if (!_keyForwardingActive) return KeyEventResult.ignored;
@@ -744,7 +746,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen>
       _menuDrag = 0;
     });
     _syncDiagnosticsPoll();
-    if (!widget.touchControls) _streamKeyFocus.requestFocus();
+    _streamKeyFocus.requestFocus();
   }
 
   void _openKeyboard() {
@@ -755,7 +757,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen>
 
   void _closeKeyboard() {
     setState(() => _keyboardOpen = false);
-    if (!widget.touchControls) _streamKeyFocus.requestFocus();
+    _streamKeyFocus.requestFocus();
   }
 
   void _handleStop() {
@@ -1056,11 +1058,11 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen>
       },
       child: Material(
         color: Colors.black,
-        // Physical-keyboard capture (mouse-first platforms): keys go to the
-        // host while streaming; the menu/keyboard overlays release focus.
+        // Physical-keyboard capture: keys go to the host while streaming;
+        // the menu/keyboard overlays release focus.
         child: Focus(
           focusNode: _streamKeyFocus,
-          autofocus: !widget.touchControls,
+          autofocus: true,
           onKeyEvent: _onStreamKeyEvent,
           // Mouse platforms dock the menu beside the video (it reflows);
           // touch keeps the slide-over overlay inside the Stack below.
