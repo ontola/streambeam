@@ -20,7 +20,7 @@ class PlayUploadTests(unittest.TestCase):
         self.accepted = {'versionCode': 3, 'sha256': hashlib.sha256(self.bundle.read_bytes()).hexdigest()}
         self.calls = []
 
-    def run_upload(self, uploaded=None, releases=None, fail_validate=False):
+    def run_upload(self, uploaded=None, releases=None, fail_validate=False, distribute=False):
         def api(method, url, data=None, token=None, binary=False):
             self.calls.append((method, url, data))
             if url.endswith('/edits'):
@@ -35,7 +35,26 @@ class PlayUploadTests(unittest.TestCase):
                 raise RuntimeError('validation failed')
             return {}
         with patch.object(upload, 'google_token', return_value='test-token'), patch.object(upload, 'request', side_effect=api):
-            upload.play_draft(self.bundle, 3)
+            upload.play_draft(self.bundle, 3, distribute=distribute)
+
+    def test_explicit_distribution_only_replaces_the_internal_release(self):
+        self.run_upload(releases=[{'status': 'completed', 'versionCodes': ['2']}], distribute=True)
+        writes = [c for c in self.calls if c[0] == 'PUT']
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(writes[0][1].endswith('/tracks/internal'))
+        self.assertEqual(writes[0][2], {'track': 'internal', 'releases': [
+            {'name': 'StreamBeam 3', 'versionCodes': ['3'], 'status': 'completed'}]})
+        self.assertIn(':commit', self.calls[-1][1])
+
+    def test_distribution_requires_existing_internal_release(self):
+        with self.assertRaisesRegex(RuntimeError, 'first internal release'):
+            self.run_upload(distribute=True)
+        self.assertFalse(any(c[0] == 'PUT' for c in self.calls))
+
+    def test_distribution_cannot_replace_pending_draft(self):
+        with self.assertRaisesRegex(RuntimeError, 'already exists'):
+            self.run_upload(releases=[{'status': 'draft'}], distribute=True)
+        self.assertFalse(any(c[0] == 'PUT' for c in self.calls))
 
     def test_upload_is_draft_and_preserves_current_release(self):
         current = {'status': 'completed', 'versionCodes': ['2']}

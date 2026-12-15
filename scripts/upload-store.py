@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload an explicit candidate to TestFlight or a Google Play internal draft.
+"""Upload an explicit candidate to TestFlight or the Google Play internal track.
 
 No production release, review submission, tester invitations or account setup.
 Google uses a scoped Android Publisher service account; Apple uses an ASC key.
@@ -74,7 +74,7 @@ def google_token():
         raise RuntimeError(f'Google authentication failed (HTTP {error.code})') from None
 
 
-def play_draft(bundle, build_number):
+def play_draft(bundle, build_number, *, distribute=False):
     data = bundle.read_bytes()
     token = google_token()
     edit_id = request('POST', API + '/edits', {}, token)['id']
@@ -93,8 +93,13 @@ def play_draft(bundle, build_number):
         track = request('GET', edit + '/tracks/internal', token=token)
         if any(r.get('status') != 'completed' for r in track.get('releases', [])):
             raise RuntimeError('An internal draft or rollout already exists; resolve it in Play Console first')
-        releases = track.get('releases', []) + [{'name': 'StreamBeam ' + str(build_number),
-            'versionCodes': [str(build_number)], 'status': 'draft'}]
+        current = track.get('releases', [])
+        if distribute and not current:
+            raise RuntimeError('Complete the first internal release in Play Console before distributing from CI')
+        candidate = {'name': 'StreamBeam ' + str(build_number),
+            'versionCodes': [str(build_number)], 'status': 'completed' if distribute else 'draft'}
+        # A completed release replaces the current internal candidate. A draft preserves it.
+        releases = [candidate] if distribute else current + [candidate]
         request('PUT', edit + '/tracks/internal', {'track': 'internal', 'releases': releases}, token)
         request('POST', edit + ':validate', token=token)
         request('POST', edit + ':commit?changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW', token=token)
@@ -105,6 +110,9 @@ def play_draft(bundle, build_number):
                 request('DELETE', edit, token=token)
             except Exception:
                 print('The uncommitted Play edit could not be deleted; inspect Play Console.')
+    if distribute:
+        print(f'Published verified build {build_number} to Play internal testing.')
+        return
     print(f'Uploaded verified build {build_number} to a Play internal draft. Not released to testers.')
 
 
@@ -131,16 +139,16 @@ def testflight(ipa):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('destination', choices=['play-draft', 'testflight'])
+    parser.add_argument('destination', choices=['play-draft', 'play-internal', 'testflight'])
     parser.add_argument('artifact', type=Path)
     parser.add_argument('--build-number', type=int)
     args = parser.parse_args()
-    if args.destination == 'play-draft':
+    if args.destination in ('play-draft', 'play-internal'):
         if not args.build_number or not 2 < args.build_number <= 2100000000:
             parser.error('Play requires an unused build number greater than 2')
         if args.artifact.suffix != '.aab':
             parser.error('Play requires an .aab')
-        play_draft(args.artifact, args.build_number)
+        play_draft(args.artifact, args.build_number, distribute=args.destination == 'play-internal')
     else:
         if args.artifact.suffix != '.ipa':
             parser.error('TestFlight requires an .ipa')

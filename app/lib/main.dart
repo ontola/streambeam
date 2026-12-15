@@ -14,6 +14,8 @@ import 'package:window_manager/window_manager.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 
+import 'mobile_sentry_stub.dart'
+    if (dart.library.io) 'mobile_sentry_io.dart';
 import 'beam_page.dart';
 import 'hdr_probe.dart';
 import 'hdr_status.dart';
@@ -268,6 +270,7 @@ Future<void> _initTray() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installMobileSentry();
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     await windowManager.ensureInitialized();
     const windowOptions = WindowOptions(

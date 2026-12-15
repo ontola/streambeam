@@ -9,7 +9,11 @@ on:
         options: [android, ios]
         required: true
       upload_store:
-        description: Upload to TestFlight or a Google Play internal draft (no public release)
+        description: Upload to TestFlight or Play internal (draft by default)
+        type: boolean
+        default: false
+      release_internal:
+        description: Android only. With upload_store, release directly to the existing internal testers instead of saving a draft
         type: boolean
         default: false
       build_number:
@@ -31,7 +35,7 @@ env:
 
 jobs:
   android:
-    if: inputs.platform == 'android'
+    if: github.ref == 'refs/heads/main' && inputs.platform == 'android'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -49,6 +53,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] && (( BUILD_NUMBER > 2 && BUILD_NUMBER <= 2100000000 ))
+          if [[ "${{ inputs.release_internal }}" == true && "${{ inputs.upload_store }}" != true ]]; then
+            echo "::error::Select upload_store as well to distribute an internal release."
+            exit 1
+          fi
           test -n "$KEYSTORE_BASE64"
           test -n "$STREAMBEAM_KEYSTORE_PASSWORD"
           test -n "$STREAMBEAM_KEY_ALIAS"
@@ -84,7 +92,18 @@ jobs:
         working-directory: app
       - name: Build signed ARM64 App Bundle
         working-directory: app
-        run: flutter build appbundle --release --target-platform android-arm64 --build-number="$BUILD_NUMBER"
+        env:
+          MOBILE_SENTRY_DSN: ${{ vars.MOBILE_SENTRY_DSN }}
+        run: |
+          if [ -z "$MOBILE_SENTRY_DSN" ]; then
+            echo "Sentry is disabled for this build (MOBILE_SENTRY_DSN is unset)." >> "$GITHUB_STEP_SUMMARY"
+          elif ! [[ "$MOBILE_SENTRY_DSN" =~ ^https://[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+(:[0-9]+)?/[0-9]+$ ]]; then
+            echo "::error::Use the public project DSN for MOBILE_SENTRY_DSN."
+            exit 1
+          else
+            echo "Mobile Sentry DSN configured. Verify event delivery after installation." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          flutter build appbundle --release --dart-define="MOBILE_SENTRY_DSN=$MOBILE_SENTRY_DSN" --dart-define="MOBILE_BUILD=$BUILD_NUMBER" --target-platform android-arm64 --build-number="$BUILD_NUMBER"
       - run: python3 scripts/check-android-scanner.py
       - name: Verify bundle signature and native ABI
         run: python3 scripts/verify-store-bundle.py app/build/app/outputs/bundle/release/app-release.aab
@@ -93,17 +112,18 @@ jobs:
           name: streambeam-play-${{ inputs.build_number }}
           path: app/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
-      - name: Upload verified bundle to a Play internal draft
+      - name: Upload verified bundle to Play internal
         if: inputs.upload_store
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
-        run: python3 scripts/upload-store.py play-draft app/build/app/outputs/bundle/release/app-release.aab --build-number="$BUILD_NUMBER"
+          DESTINATION: ${{ inputs.release_internal && 'play-internal' || 'play-draft' }}
+        run: python3 scripts/upload-store.py "$DESTINATION" app/build/app/outputs/bundle/release/app-release.aab --build-number="$BUILD_NUMBER"
       - name: Remove upload key
         if: always()
         run: rm -f "$STREAMBEAM_KEYSTORE_FILE"
 
   ios:
-    if: inputs.platform == 'ios'
+    if: github.ref == 'refs/heads/main' && inputs.platform == 'ios'
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -118,6 +138,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          if [[ "${{ inputs.release_internal }}" == true ]]; then
+            echo "::error::release_internal is Android-only. Select just upload_store for TestFlight."
+            exit 1
+          fi
           test -n "$IOS_DISTRIBUTION_P12_BASE64"
           test -n "$IOS_DISTRIBUTION_P12_PASSWORD"
           test -n "$IOS_APP_STORE_PROFILE_BASE64"
@@ -144,7 +168,18 @@ jobs:
         run: python3 scripts/prepare-ios-signing.py
       - name: Build signed IPA
         working-directory: app
-        run: flutter build ipa --release --build-number="$BUILD_NUMBER" --export-options-plist="$RUNNER_TEMP/streambeam-signing/ExportOptions.plist"
+        env:
+          MOBILE_SENTRY_DSN: ${{ vars.MOBILE_SENTRY_DSN }}
+        run: |
+          if [ -z "$MOBILE_SENTRY_DSN" ]; then
+            echo "Sentry is disabled for this build (MOBILE_SENTRY_DSN is unset)." >> "$GITHUB_STEP_SUMMARY"
+          elif ! [[ "$MOBILE_SENTRY_DSN" =~ ^https://[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+(:[0-9]+)?/[0-9]+$ ]]; then
+            echo "::error::Use the public project DSN for MOBILE_SENTRY_DSN."
+            exit 1
+          else
+            echo "Mobile Sentry DSN configured. Verify event delivery after installation." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          flutter build ipa --release --dart-define="MOBILE_SENTRY_DSN=$MOBILE_SENTRY_DSN" --dart-define="MOBILE_BUILD=$BUILD_NUMBER" --build-number="$BUILD_NUMBER" --export-options-plist="$RUNNER_TEMP/streambeam-signing/ExportOptions.plist"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: streambeam-ios-${{ inputs.build_number }}
