@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy and support · StreamBeam</title>
+  <style>
+    :root { color-scheme: dark; background: #10131b; color: #edeff7; }
+    body { font: 1.08rem/1.65 system-ui, sans-serif; max-width: 42rem; padding: 3rem 1.4rem 6rem; margin: auto; }
+    a { color: #68e3b0; text-underline-offset: .2em; }
+    h1 { font-size: clamp(2rem, 7vw, 3rem); line-height: 1.1; }
+    h2 { font-size: 1.28rem; margin-top: 2rem; }
+    p { color: #cdd1dc; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">← StreamBeam</a></nav>
+  <main>
+    <h1>Privacy and support</h1>
+    <p>StreamBeam shares a screen with a device you pair. The person using the other device can see what appears on that screen. Close anything private before starting, including notifications and password prompts.</p>
+    <h2>Pairing and discovery</h2>
+    <p>StreamBeam uses the local network to find devices. Devices exchange connection information such as addresses and public keys. The app saves pairing details on your device so you can reconnect. Treat a pairing link or QR code as private. Only approve devices you recognize.</p>
+    <h2>Sharing a screen and controlling it</h2>
+    <p>In a local session, video and supported audio travel directly between devices. The paired viewer can send input such as taps, keyboard events and controller actions. Where clipboard sync is available, clipboard text can also reach the other device.</p>
+    <p>On Android, you select what to share for each capture session. Optional remote control uses Android’s accessibility service to apply taps, swipes and keyboard input. To edit text it can read and change the focused field locally. You can turn the service off in Android Accessibility settings. Stop screen sharing when you finish.</p>
+    <h2>Diagnostic builds</h2>
+    <p>Internal mobile builds configured for diagnostics report Flutter errors to Sentry. These reports contain a timestamp, operating system, app and build identifiers, error type and source code locations. The receiving service can see the connection’s IP address. The reporter leaves out exception messages, screen contents, audio, clipboard contents and pairing links.</p>
+    <h2 id="support">Support and privacy questions</h2>
+    <p><a href="https://ontola.io/contact">Contact Ontola</a> with the platform and app version. Please leave out pairing codes and private screen contents. To review the implementation, see the <a href="https://github.com/ontola/streambeam">source code</a>.</p>
+  </main>
+</body>
+</html>
