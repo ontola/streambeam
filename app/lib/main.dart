@@ -491,8 +491,8 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     if (lower.contains('missing sbm1') || lower.contains('invalid base64')) {
       return 'That is not a valid pairing code. Use sbm1: from streambeam-host on your PC, or scan the QR.';
     }
-    if (lower.contains('expired')) {
-      return 'Pairing code expired. Restart streambeam-host on your PC and scan the new QR.';
+    if (lower.contains('expired') || lower.contains('already used')) {
+      return 'That pairing code is no longer valid. The host shows a new QR code: scan that one.';
     }
     if (lower.contains('errorunknown') || lower.contains('video decoder')) {
       return m;
