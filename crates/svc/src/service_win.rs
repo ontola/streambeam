@@ -23,6 +23,10 @@ use windows::Win32::Security::{
     TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary, TokenSessionId,
 };
 use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegGetValueW, RegSetKeyValueW,
+};
 use windows::Win32::System::RemoteDesktop::{
     WTS_CURRENT_SERVER_HANDLE, WTS_SESSIONSTATE_LOCK, WTS_SESSIONSTATE_UNLOCK, WTSFreeMemory,
     WTSGetActiveConsoleSessionId, WTSINFOEXW, WTSQuerySessionInformationW, WTSQueryUserToken,
@@ -33,6 +37,7 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, PROCESS_INFORMATION, STARTUPINFOW,
     TerminateProcess, WaitForSingleObject,
 };
+use windows::core::PCWSTR;
 use windows_service::service::{
     ServiceAccess, ServiceControl, ServiceControlAccept, ServiceErrorControl, ServiceExitCode,
     ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType,
@@ -44,6 +49,28 @@ const SERVICE_NAME: &str = "StreamBeamHost";
 const DISPLAY_NAME: &str = "StreamBeam Host Service";
 
 type Res = Result<(), Box<dyn std::error::Error>>;
+
+/// `install` refused because a binary could be replaced by a non-admin. The
+/// process exits with [`UNTRUSTED_LOCATION_EXIT`] so the app (which runs this
+/// elevated with no visible console) can explain what to do.
+#[derive(Debug)]
+pub struct UntrustedLocation(pub String);
+
+pub const UNTRUSTED_LOCATION_EXIT: i32 = 3;
+
+impl std::fmt::Display for UntrustedLocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}.\nA SYSTEM service must not run binaries that ordinary users can replace. \
+             Move StreamBeam to C:\\Program Files, or on a development machine pass \
+             --allow-user-writable.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UntrustedLocation {}
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s)
@@ -60,46 +87,149 @@ fn default_worker() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("streambeam-host.exe"))
 }
 
-/// Where the console user's data dir is recorded, so the SYSTEM worker can
-/// reuse the *app's* host identity + pairings instead of minting its own
-/// under SYSTEM's profile (which would force a re-pair). `enable` (running
-/// elevated *as the user*) writes it; the service (SYSTEM) reads it.
-fn worker_cfg_path() -> std::path::PathBuf {
+/// Settings the SYSTEM service trusts live in its own registry key, which
+/// only administrators can change. They used to be in
+/// `C:\ProgramData\streambeam\worker.cfg`, but any user may create folders
+/// under ProgramData: whoever created `streambeam` first could point the
+/// SYSTEM worker at a data dir with their own `paired.json`, and so at remote
+/// control of the sign-in screen. That file is now ignored.
+const PARAMETERS_KEY: &str = "SYSTEM\\CurrentControlSet\\Services\\StreamBeamHost\\Parameters";
+const DATA_DIR_VALUE: &str = "WorkerDataDir";
+const ALLOW_USER_WRITABLE_VALUE: &str = "AllowUserWritableWorker";
+
+fn legacy_worker_cfg_path() -> std::path::PathBuf {
     let base = std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into());
     std::path::Path::new(&base)
         .join("streambeam")
         .join("worker.cfg")
 }
 
-/// Record `%APPDATA%\streambeam` (the current user's host data dir) for the
-/// worker. Called from `enable`, which runs as the elevated user, so `APPDATA`
-/// is the real user's — not SYSTEM's.
-pub fn record_worker_data_dir_pub() {
-    record_worker_data_dir();
+fn wide_z(s: &str) -> Vec<u16> {
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
-fn record_worker_data_dir() {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let dir = std::path::Path::new(&appdata).join("streambeam");
-        let cfg = worker_cfg_path();
-        if let Some(parent) = cfg.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(&cfg, dir.to_string_lossy().as_bytes());
+fn set_param(name: &str, kind: REG_VALUE_TYPE, data: &[u8]) -> Res {
+    let key = wide_z(PARAMETERS_KEY);
+    let value = wide_z(name);
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            kind.0,
+            Some(data.as_ptr().cast()),
+            data.len() as u32,
+        )
+    };
+    if status.is_err() {
+        return Err(format!(
+            "could not write {PARAMETERS_KEY}\\{name}: error {}",
+            status.0
+        )
+        .into());
     }
+    Ok(())
 }
 
-/// The recorded user data dir, if any — the worker's `STREAMBEAM_DATA_DIR`.
-fn recorded_worker_data_dir() -> Option<String> {
-    std::fs::read_to_string(worker_cfg_path())
-        .ok()
+fn get_param_string(name: &str) -> Option<String> {
+    let key = wide_z(PARAMETERS_KEY);
+    let value = wide_z(name);
+    let mut buf = vec![0u16; 1024];
+    let mut len = (buf.len() * 2) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    if status.is_err() {
+        return None;
+    }
+    let chars = (len as usize / 2).saturating_sub(1);
+    Some(String::from_utf16_lossy(&buf[..chars]))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
 }
 
+fn get_param_dword(name: &str) -> Option<u32> {
+    let key = wide_z(PARAMETERS_KEY);
+    let value = wide_z(name);
+    let mut out = 0u32;
+    let mut len = 4u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut out as *mut u32).cast()),
+            Some(&mut len),
+        )
+    };
+    status.is_ok().then_some(out)
+}
+
+/// Record `%APPDATA%\streambeam` (the current user's host data dir) for the
+/// worker, in the service's admin-only registry key. Called from `enable`
+/// after `install`, still elevated as the real user, so `APPDATA` is theirs.
+pub fn record_worker_data_dir() -> Res {
+    let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA is not set")?;
+    let dir = std::path::Path::new(&appdata).join("streambeam");
+    let text: Vec<u8> = wide_z(&dir.to_string_lossy())
+        .iter()
+        .flat_map(|c| c.to_le_bytes())
+        .collect();
+    set_param(DATA_DIR_VALUE, REG_SZ, &text)?;
+    // Remove the old, spoofable location so nothing reads it by mistake.
+    let _ = std::fs::remove_file(legacy_worker_cfg_path());
+    Ok(())
+}
+
+/// The recorded user data dir, if any: the worker's `STREAMBEAM_DATA_DIR`.
+fn recorded_worker_data_dir() -> Option<String> {
+    let dir = get_param_string(DATA_DIR_VALUE);
+    if dir.is_none() && legacy_worker_cfg_path().exists() {
+        log(
+            "ignoring legacy C:\\ProgramData\\streambeam\\worker.cfg (any user could have \
+             written it); run `streambeam-svc enable` again, elevated, to share the app's \
+             pairings with the service",
+        );
+    }
+    dir
+}
+
+/// An administrator explicitly allowed a worker in a user-writable folder
+/// (development machines only).
+fn user_writable_worker_allowed() -> bool {
+    get_param_dword(ALLOW_USER_WRITABLE_VALUE) == Some(1)
+}
+
+/// Refuse to run a binary as SYSTEM that a non-admin could replace.
+fn ensure_trusted_binary(path: &std::path::Path) -> Result<(), String> {
+    if user_writable_worker_allowed() {
+        return Ok(());
+    }
+    crate::trust::check_admin_only(path).map_err(|why| {
+        format!(
+            "{why}. A SYSTEM service must not run a binary that ordinary users can replace. \
+             Install StreamBeam under C:\\Program Files, or on a development machine run \
+             `streambeam-svc install --allow-user-writable` elevated"
+        )
+    })
+}
+
 // --- SCM control (install / uninstall / start / stop) --------------------
 
-pub fn install(worker: Option<String>) -> Res {
+pub fn install(worker: Option<String>, allow_user_writable: bool) -> Res {
     let worker = worker
         .map(std::path::PathBuf::from)
         .unwrap_or_else(default_worker);
@@ -109,6 +239,14 @@ pub fn install(worker: Option<String>) -> Res {
             worker.display()
         )
         .into());
+    }
+    if !allow_user_writable {
+        // Both binaries end up running as SYSTEM: the service itself and the
+        // worker it launches (plus any staged update next to it).
+        let service_exe = std::env::current_exe()?;
+        crate::trust::check_admin_only(&service_exe)
+            .and_then(|()| crate::trust::check_admin_only(&worker))
+            .map_err(UntrustedLocation)?;
     }
     // The service binary itself is what the SCM launches (with `run`); it then
     // spawns the worker. Store the worker path as a launch argument so the
@@ -129,6 +267,11 @@ pub fn install(worker: Option<String>) -> Res {
         account_password: None,
     };
     let service = manager.create_service(&info, ServiceAccess::CHANGE_CONFIG)?;
+    set_param(
+        ALLOW_USER_WRITABLE_VALUE,
+        REG_DWORD,
+        &u32::from(allow_user_writable).to_le_bytes(),
+    )?;
     service.set_description(
         "Keeps StreamBeam streaming across logout and (later) the lock/login screen.",
     )?;
@@ -413,6 +556,7 @@ fn supervise_worker(worker: &std::path::Path, shutdown_rx: &std::sync::mpsc::Rec
     let mut child: Option<Worker> = None;
     let mut probation: Option<Probation> = None;
     let mut last_refusal: Option<String> = None;
+    let mut last_untrusted: Option<String> = None;
     let mut pending_token: Option<(WorkerToken, std::time::Instant)> = None;
     loop {
         // Stop requested?
@@ -433,7 +577,24 @@ fn supervise_worker(worker: &std::path::Path, shutdown_rx: &std::sync::mpsc::Rec
         // firewall rule survives the swap untouched: it names the worker's
         // path, which is exactly what a rotation preserves.
         let mut swapped = false;
-        match crate::staging::apply_staged(worker) {
+        let staged = crate::staging::staged_path(worker);
+        let staged_trusted = !staged.exists()
+            || match ensure_trusted_binary(&staged) {
+                Ok(()) => true,
+                Err(why) => {
+                    let why = format!("staged worker refused: {why}");
+                    if last_refusal.as_deref() != Some(why.as_str()) {
+                        log(&why);
+                        last_refusal = Some(why);
+                    }
+                    false
+                }
+            };
+        match if staged_trusted {
+            crate::staging::apply_staged(worker)
+        } else {
+            crate::staging::Applied::Nothing
+        } {
             crate::staging::Applied::Swapped => {
                 log("staged worker binary applied — restarting the worker to run it");
                 swapped = true;
@@ -449,7 +610,11 @@ fn supervise_worker(worker: &std::path::Path, shutdown_rx: &std::sync::mpsc::Rec
                     last_refusal = Some(why);
                 }
             }
-            crate::staging::Applied::Nothing => last_refusal = None,
+            crate::staging::Applied::Nothing => {
+                if staged_trusted {
+                    last_refusal = None;
+                }
+            }
         }
 
         let exited = child.as_ref().is_some_and(|w| w.has_exited());
@@ -507,7 +672,18 @@ fn supervise_worker(worker: &std::path::Path, shutdown_rx: &std::sync::mpsc::Rec
             }
         }
         if child.is_none() {
-            child = spawn_worker(worker, console, wanted);
+            match ensure_trusted_binary(worker) {
+                Ok(()) => {
+                    last_untrusted = None;
+                    child = spawn_worker(worker, console, wanted);
+                }
+                Err(why) => {
+                    if last_untrusted.as_deref() != Some(why.as_str()) {
+                        log(&format!("not starting the worker: {why}"));
+                        last_untrusted = Some(why);
+                    }
+                }
+            }
         }
     }
 }
