@@ -100,7 +100,7 @@ Per-platform beam/watch/control status lives in [PLATFORMS.md](PLATFORMS.md).
 - [ ] Verified on real devices (Mac → phone), incl. rough A/V offset check
       (flash+beep per PLAN)
 - [ ] Windows host WASAPI loopback capture (needs the Windows box)
-- [ ] Windows watch playback sink (WASAPI; see 2026-07-18 decision on cpal)
+- [ ] Windows watch playback sink: WASAPI render implemented 2026-12-21, not yet heard on hardware
 - [ ] Android host audio (`AudioPlaybackCapture`) — out of v1 scope; the host
       `audio` feature stays off in the Android build
 
@@ -113,11 +113,15 @@ Per-platform beam/watch/control status lives in [PLATFORMS.md](PLATFORMS.md).
 - [ ] Verify Android-host full multi-touch injection via AccessibilityService on phone/tablet
 - [x] Android gamepad state → Windows VIIPER virtual Xbox controller path
 - [ ] Verify Windows keyboard + VIIPER gamepad on real hardware
-- [ ] Rumble backchannel
+- [ ] Rumble backchannel: implemented 2026-12-21 (VIIPER → `HostMsg::Rumble` → Android vibrator), not yet felt on hardware
 - [ ] macOS gamepad injection
 - [ ] 240 fps input-latency measurement + stuck-button loss soak
 
 ## Decisions log
+
+- 2026-12-21 — **Security and robustness pass after a source review.** (1) Pairing prompt shows whether the device proved the QR code and a short key fingerprint, since names are self-reported; one prompt at a time, 30 s cooldown per address after a denial, 5 s spacing for proof-less prompts, 2 min timeout; a QR code is strictly single-use and a fresh one is minted as soon as it is used or expires (no host restart for a second device; stdout still prints only the first `sbm1:`). (2) Identity keys, `paired.json` and the saved host are written atomically and owner-only (`streambeam_net::write_private`). (3) The SYSTEM service refuses binaries that non-admins can replace and keeps its data-dir pointer in its admin-only registry key instead of the spoofable `ProgramData\streambeam\worker.cfg` (see SECURE_DESKTOP.md; existing installs must re-run `enable`). (4) Clipboard sync is an explicit setting, off by default. (5) Protocol v7: version negotiation (v6 and v7 interoperate both ways, append-only rule) and per-device view-only. (6) Clients bind their socket in the host's address family. (7) New tests: in-process host pairing paths, a deterministic malformed-input sweep, app/rust tests and a Windows cross type-check in CI.
+- 2026-12-21 — **Rumble and Windows watch audio implemented, hardware acceptance pending.** VIIPER output reports become `HostMsg::Rumble` to the device that owns the stream; Android applies them per motor. Windows watch now has a WASAPI render sink (AUTOCONVERTPCM). Both type-check for Windows; neither has been felt or heard on real hardware yet. The existing WASAPI loopback capture (`audio_capture_win.rs`) was already in the tree; its checkbox stays open until a live A/V check.
+- 2026-12-21 — **`hwcodec` is not a dependency.** Encoding went direct (NVENC, Media Foundation, VideoToolbox, MediaCodec), so its missing license is no longer a distribution blocker; AGENTS.md updated.
 
 - 2026-11-05 — **Move the repository to the Ontola organization.** The publisher transferred `joepio/streambeam` to `ontola/streambeam`; GitHub redirects old URLs, but links in the README, docs, site and the app's About/releases links now point at the new home directly. Repository Actions secrets move with a transfer; org-level Actions policy and runner minutes now apply instead of the personal account's.
 

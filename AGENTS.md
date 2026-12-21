@@ -73,7 +73,8 @@ session memory. Concretely:
 
 ## Known deliberate quirks
 
-- `hwcodec` (planned M2 encoder) has **no declared license** — it stays behind
-  the `VideoEncoder` trait so it can be swapped; check before public distribution.
+- `hwcodec` (the originally planned M2 encoder) is **not used**: encoding is
+  direct NVENC, Media Foundation, VideoToolbox and MediaCodec, so its missing
+  license no longer blocks distribution. Re-check if it is ever added back.
 - `docs/PLAN.md` is the approved original plan, kept as-is for context even
   where reality has since diverged (PROGRESS.md wins).
