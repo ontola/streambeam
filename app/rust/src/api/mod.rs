@@ -1177,8 +1177,14 @@ pub struct HostClientInfo {
 #[derive(Debug, Clone)]
 pub struct HostPairRequest {
     pub id: u64,
+    /// Self-reported by the device; anyone can pick any name.
     pub client_name: String,
     pub client_addr: String,
+    /// The device scanned this host's current QR code. When `false` it only
+    /// found the host on the network and the prompt must say so.
+    pub proof_verified: bool,
+    /// Short form of the device key, e.g. `ab12-cd34-ef56`.
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1301,6 +1307,8 @@ pub fn host_snapshot() -> HostSnapshot {
                 id: p.id,
                 client_name: p.client_name,
                 client_addr: p.client_addr,
+                proof_verified: p.proof_verified,
+                fingerprint: p.fingerprint,
             }),
         };
     }

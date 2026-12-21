@@ -1928,10 +1928,14 @@ impl SseDecode for crate::api::HostPairRequest {
         let mut var_id = <u64>::sse_decode(deserializer);
         let mut var_clientName = <String>::sse_decode(deserializer);
         let mut var_clientAddr = <String>::sse_decode(deserializer);
+        let mut var_proofVerified = <bool>::sse_decode(deserializer);
+        let mut var_fingerprint = <String>::sse_decode(deserializer);
         return crate::api::HostPairRequest {
             id: var_id,
             client_name: var_clientName,
             client_addr: var_clientAddr,
+            proof_verified: var_proofVerified,
+            fingerprint: var_fingerprint,
         };
     }
 }
@@ -2366,6 +2370,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::HostPairRequest {
             self.id.into_into_dart().into_dart(),
             self.client_name.into_into_dart().into_dart(),
             self.client_addr.into_into_dart().into_dart(),
+            self.proof_verified.into_into_dart().into_dart(),
+            self.fingerprint.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2561,6 +2567,8 @@ impl SseEncode for crate::api::HostPairRequest {
         <u64>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.client_name, serializer);
         <String>::sse_encode(self.client_addr, serializer);
+        <bool>::sse_encode(self.proof_verified, serializer);
+        <String>::sse_encode(self.fingerprint, serializer);
     }
 }
 

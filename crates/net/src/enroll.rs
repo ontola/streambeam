@@ -195,6 +195,19 @@ impl PairingStore {
         });
     }
 
+    /// Enroll a device the person approved interactively *without* a QR
+    /// proof. Unlike [`commit_new_pair`](Self::commit_new_pair) this leaves
+    /// the current pairing code valid: it was never used.
+    pub fn enroll_approved(&mut self, client_pubkey: [u8; 32], client_name: &str) {
+        if self.is_paired(&client_pubkey) {
+            return;
+        }
+        self.paired.push(PairedClient {
+            pubkey: client_pubkey,
+            name: client_name.to_owned(),
+        });
+    }
+
     /// Validate and (if the proof is cryptographically verified) enroll in
     /// one step. Used by headless hosts with no interactive approval UI.
     ///

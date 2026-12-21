@@ -1881,12 +1881,14 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   HostPairRequest dco_decode_host_pair_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return HostPairRequest(
       id: dco_decode_u_64(arr[0]),
       clientName: dco_decode_String(arr[1]),
       clientAddr: dco_decode_String(arr[2]),
+      proofVerified: dco_decode_bool(arr[3]),
+      fingerprint: dco_decode_String(arr[4]),
     );
   }
 
@@ -2200,10 +2202,14 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     var var_id = sse_decode_u_64(deserializer);
     var var_clientName = sse_decode_String(deserializer);
     var var_clientAddr = sse_decode_String(deserializer);
+    var var_proofVerified = sse_decode_bool(deserializer);
+    var var_fingerprint = sse_decode_String(deserializer);
     return HostPairRequest(
       id: var_id,
       clientName: var_clientName,
       clientAddr: var_clientAddr,
+      proofVerified: var_proofVerified,
+      fingerprint: var_fingerprint,
     );
   }
 
@@ -2603,6 +2609,8 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     sse_encode_u_64(self.id, serializer);
     sse_encode_String(self.clientName, serializer);
     sse_encode_String(self.clientAddr, serializer);
+    sse_encode_bool(self.proofVerified, serializer);
+    sse_encode_String(self.fingerprint, serializer);
   }
 
   @protected

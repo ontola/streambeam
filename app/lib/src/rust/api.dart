@@ -480,17 +480,33 @@ class HostClientInfo {
 
 class HostPairRequest {
   final BigInt id;
+
+  /// Self-reported by the device; anyone can pick any name.
   final String clientName;
   final String clientAddr;
+
+  /// The device scanned this host's current QR code. When `false` it only
+  /// found the host on the network and the prompt must say so.
+  final bool proofVerified;
+
+  /// Short form of the device key, e.g. `ab12-cd34-ef56`.
+  final String fingerprint;
 
   const HostPairRequest({
     required this.id,
     required this.clientName,
     required this.clientAddr,
+    required this.proofVerified,
+    required this.fingerprint,
   });
 
   @override
-  int get hashCode => id.hashCode ^ clientName.hashCode ^ clientAddr.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      clientName.hashCode ^
+      clientAddr.hashCode ^
+      proofVerified.hashCode ^
+      fingerprint.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -499,7 +515,9 @@ class HostPairRequest {
           runtimeType == other.runtimeType &&
           id == other.id &&
           clientName == other.clientName &&
-          clientAddr == other.clientAddr;
+          clientAddr == other.clientAddr &&
+          proofVerified == other.proofVerified &&
+          fingerprint == other.fingerprint;
 }
 
 class HostSnapshot {

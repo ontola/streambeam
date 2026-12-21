@@ -474,10 +474,7 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: const Text('Pair with this device?'),
-        content: Text(
-          '${req.clientName} at ${req.clientAddr} wants to pair.\n\n'
-          'This is a one-time approval. Once paired, this device can start future beams without asking again.',
-        ),
+        content: Text(pairingPromptText(req)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -1370,4 +1367,22 @@ Future<String> streambeamDataDir() async {
   }
   final dir = await getApplicationDocumentsDirectory();
   return dir.path;
+}
+
+/// Body of the pairing prompt. The device name is self-reported, so the
+/// prompt also says whether the device scanned this host's QR code and shows
+/// a short key fingerprint to tell look-alike names apart.
+@visibleForTesting
+String pairingPromptText(HostPairRequest req) {
+  final origin = req.proofVerified
+      ? 'It scanned the QR code shown on this device.'
+      : 'Warning: it did NOT scan your QR code. It found this device on the '
+            'network, and anyone on the same network can send this request '
+            'under any name. Only pair if you just tried to connect from that '
+            'device yourself.';
+  return '"${req.clientName}" at ${req.clientAddr} wants to pair.\n'
+      'Device key: ${req.fingerprint}\n\n'
+      '$origin\n\n'
+      'Once paired, this device can see and control this screen without '
+      'asking again.';
 }
