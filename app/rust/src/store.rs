@@ -95,3 +95,23 @@ pub fn set_clipboard_sync_enabled(on: bool) -> Result<(), String> {
     std::fs::write(dir.join(CLIPBOARD_SYNC_FILE), if on { "1" } else { "0" })
         .map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_sync_is_off_until_chosen_and_persists() {
+        let dir = std::env::temp_dir().join(format!("streambeam-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        set_data_dir(dir.to_str().unwrap());
+        // DATA_DIR is process-wide; another test may have set it first.
+        let _ = std::fs::remove_file(data_dir().join(CLIPBOARD_SYNC_FILE));
+        assert!(!clipboard_sync_enabled());
+        set_clipboard_sync_enabled(true).unwrap();
+        assert!(clipboard_sync_enabled());
+        set_clipboard_sync_enabled(false).unwrap();
+        assert!(!clipboard_sync_enabled());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
