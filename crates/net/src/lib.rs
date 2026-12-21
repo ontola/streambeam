@@ -5,6 +5,7 @@ pub mod discovery;
 pub mod enroll;
 pub mod error;
 pub mod identity;
+pub mod private_file;
 pub mod stream;
 pub mod verify;
 
@@ -19,6 +20,7 @@ pub use enroll::{
 };
 pub use error::{NetError, Result};
 pub use identity::Identity;
+pub use private_file::write_private;
 pub use stream::{read_msg, write_msg};
 // Re-exported because the public API (write_msg & co) takes quinn types.
 pub use quinn;

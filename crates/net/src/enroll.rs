@@ -81,16 +81,12 @@ impl PairingStore {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| NetError::Other(format!("create data dir: {e}")))?;
-        }
         let file = PersistedPairing {
             paired: self.paired.clone(),
         };
         let data = serde_json::to_string_pretty(&file)
             .map_err(|e| NetError::Other(format!("serialize paired store: {e}")))?;
-        std::fs::write(path, data)
+        crate::private_file::write_private(path, data.as_bytes())
             .map_err(|e| NetError::Other(format!("write paired store: {e}")))?;
         Ok(())
     }

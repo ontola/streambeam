@@ -21,6 +21,7 @@ impl Identity {
     /// Load PKCS#8 Ed25519 private key from `path`, or generate and persist a new one.
     pub fn load_or_generate(path: &Path) -> Result<Self> {
         if path.exists() {
+            crate::private_file::restrict_existing(path);
             let der = std::fs::read(path)
                 .map_err(|e| NetError::Other(format!("read identity {}: {e}", path.display())))?;
             let key_pair = KeyPair::try_from(der.as_slice())
@@ -28,12 +29,8 @@ impl Identity {
             let cert = CertificateParams::default().self_signed(&key_pair)?;
             return Ok(Self { key_pair, cert });
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| NetError::Other(format!("create identity dir: {e}")))?;
-        }
         let id = Self::generate()?;
-        std::fs::write(path, id.key_pair.serialize_der())
+        crate::private_file::write_private(path, &id.key_pair.serialize_der())
             .map_err(|e| NetError::Other(format!("write identity {}: {e}", path.display())))?;
         Ok(id)
     }
