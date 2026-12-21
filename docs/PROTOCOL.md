@@ -1,7 +1,7 @@
 # StreamBeam protocol v3
 
 Everything runs over a single QUIC connection (client-initiated), mutual TLS with
-pinned Ed25519 keys. `PROTO_VERSION = 6`.
+pinned Ed25519 keys. `PROTO_VERSION = 7`, `MIN_PROTO_VERSION = 6`.
 
 ## Identity & transport security
 
@@ -124,7 +124,9 @@ HostMsg   { PairAck, PairReject { reason },
             Rumble { pad, low, high }, HostStats { capture_us, encode_us, send_queue },
             ClipboardText { text }, Pong { t_us }, Bye,
             PowerAck,                                                    // v4
-            WakeInfo { mac: [u8;6], broadcast: Option<SocketAddr> } }    // v4
+            WakeInfo { mac: [u8;6], broadcast: Option<SocketAddr> },     // v4
+            PairAccepted { proto_version: u8, can_control: bool },      // v7
+            ControlChanged { can_control: bool } }                       // v7
 ```
 
 `DisplayInfo` contains the host-platform display id, user-facing name, native
@@ -163,9 +165,30 @@ practice the secure-desktop service worker. A host without that service logs
 why it did nothing rather than appearing to succeed.
 
 Framing is `postcard`, which is not self-describing, so a new field is a
-breaking change: `Hello` carries `proto_version` and the host rejects anything
-that isn't exactly `PROTO_VERSION`. A v4 client meeting a v5 host gets a clean
-`PairReject`-style refusal rather than a misparsed struct.
+breaking change. Up to v6 the host rejected any `Hello` that wasn't exactly
+its own `PROTO_VERSION`, so every bump stranded every paired device until both
+sides updated.
+
+v7 (2026-12-21) adds **version negotiation**. From v6 on, changes are
+*append-only*: new variants go at the end of their enum, existing variants
+never change shape. The host accepts any `Hello.proto_version` in
+`MIN_PROTO_VERSION..` and uses `min(client, host)`; it only sends a variant to
+a client whose negotiated version has it. A v7+ client gets
+`PairAccepted { proto_version, can_control }` instead of `PairAck`; a v6 client
+still gets `PairAck`. A client that meets a pre-negotiation v6 host (which
+answers a v7 `Hello` with `PairReject { "unsupported proto version 7" }`)
+reconnects once with `Hello { proto_version: 6 }` and then speaks v6 only. The
+`sbm1:` payload carries its own `PAIR_PAYLOAD_VERSION` (still 6), so a v6 app
+can scan a v7 host's QR code. Bumping `MIN_PROTO_VERSION` is the only
+deliberately breaking change.
+
+v7 also adds **view-only devices**. `PairedClient.can_control` (persisted in
+`paired.json`, default `true` for older entries) lets the host owner make a
+device watch-only. The host then drops its input events (releasing anything it
+held), clipboard text and `RequestPower`, and tells a v7 client through
+`PairAccepted.can_control` and later `ControlChanged`. When another device
+takes over the stream the host closes the old connection with the QUIC reason
+`superseded by new session`, which clients show as "another device took over".
 
 ## Input events (S1)
 

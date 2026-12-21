@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `av1_for_platform_decoder`, `desktop_stream_loop`, `desktop_video_caps`, `play_stream_desktop_inner`, `play_stream_desktop_known_inner`, `receive_stats`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 BigInt playbackFramesRendered() =>
     StreambeamFfi.instance.api.crateApiPlaybackFramesRendered();
@@ -166,6 +166,14 @@ void setCustomDeviceName({required String name}) =>
 
 Future<void> setDeviceName({required String name}) =>
     StreambeamFfi.instance.api.crateApiSetDeviceName(name: name);
+
+/// Whether text clipboard sync is on for this device (off by default).
+bool clipboardSyncEnabled() =>
+    StreambeamFfi.instance.api.crateApiClipboardSyncEnabled();
+
+/// Turn text clipboard sync on or off for this device, persistently.
+void setClipboardSyncEnabled({required bool on_}) =>
+    StreambeamFfi.instance.api.crateApiSetClipboardSyncEnabled(on_: on_);
 
 String streambeamVersion() =>
     StreambeamFfi.instance.api.crateApiStreambeamVersion();
@@ -341,6 +349,23 @@ void hostSetAcceptsConnections({required bool on_}) =>
 bool hostDisconnectClient({required String addr}) =>
     StreambeamFfi.instance.api.crateApiHostDisconnectClient(addr: addr);
 
+/// Make a connected device view-only (`allow = false`) or give it control
+/// back. Persists with the pairing and applies to the live session at once.
+bool hostSetClientControl({required String addr, required bool allow}) =>
+    StreambeamFfi.instance.api.crateApiHostSetClientControl(
+      addr: addr,
+      allow: allow,
+    );
+
+/// Drain pending rumble levels (newest per pad). Polled by the gamepad
+/// forwarder while it is active.
+List<RumbleCommand> takeRumble() =>
+    StreambeamFfi.instance.api.crateApiTakeRumble();
+
+/// `false` when the host this device is watching made it view-only.
+bool sessionCanControl() =>
+    StreambeamFfi.instance.api.crateApiSessionCanControl();
+
 bool hostForgetClient({required String addr}) =>
     StreambeamFfi.instance.api.crateApiHostForgetClient(addr: addr);
 
@@ -459,14 +484,19 @@ class HostClientInfo {
   final String addr;
   final Uint8List hostPubkey;
 
+  /// `false` when this device is view-only on this host.
+  final bool canControl;
+
   const HostClientInfo({
     required this.name,
     required this.addr,
     required this.hostPubkey,
+    required this.canControl,
   });
 
   @override
-  int get hashCode => name.hashCode ^ addr.hashCode ^ hostPubkey.hashCode;
+  int get hashCode =>
+      name.hashCode ^ addr.hashCode ^ hostPubkey.hashCode ^ canControl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -475,22 +505,39 @@ class HostClientInfo {
           runtimeType == other.runtimeType &&
           name == other.name &&
           addr == other.addr &&
-          hostPubkey == other.hostPubkey;
+          hostPubkey == other.hostPubkey &&
+          canControl == other.canControl;
 }
 
 class HostPairRequest {
   final BigInt id;
+
+  /// Self-reported by the device; anyone can pick any name.
   final String clientName;
   final String clientAddr;
+
+  /// The device scanned this host's current QR code. When `false` it only
+  /// found the host on the network and the prompt must say so.
+  final bool proofVerified;
+
+  /// Short form of the device key, e.g. `ab12-cd34-ef56`.
+  final String fingerprint;
 
   const HostPairRequest({
     required this.id,
     required this.clientName,
     required this.clientAddr,
+    required this.proofVerified,
+    required this.fingerprint,
   });
 
   @override
-  int get hashCode => id.hashCode ^ clientName.hashCode ^ clientAddr.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      clientName.hashCode ^
+      clientAddr.hashCode ^
+      proofVerified.hashCode ^
+      fingerprint.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -499,7 +546,9 @@ class HostPairRequest {
           runtimeType == other.runtimeType &&
           id == other.id &&
           clientName == other.clientName &&
-          clientAddr == other.clientAddr;
+          clientAddr == other.clientAddr &&
+          proofVerified == other.proofVerified &&
+          fingerprint == other.fingerprint;
 }
 
 class HostSnapshot {
@@ -649,6 +698,35 @@ class PlaybackDisplay {
           width == other.width &&
           height == other.height &&
           primary == other.primary;
+}
+
+/// A rumble level the host's game asked for on one of our forwarded pads.
+class RumbleCommand {
+  final int pad;
+
+  /// Low-frequency (left, heavy) motor, 0..=65535.
+  final int low;
+
+  /// High-frequency (right, light) motor, 0..=65535.
+  final int high;
+
+  const RumbleCommand({
+    required this.pad,
+    required this.low,
+    required this.high,
+  });
+
+  @override
+  int get hashCode => pad.hashCode ^ low.hashCode ^ high.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RumbleCommand &&
+          runtimeType == other.runtimeType &&
+          pad == other.pad &&
+          low == other.low &&
+          high == other.high;
 }
 
 /// Saved host details for the device list (shown even when offline).

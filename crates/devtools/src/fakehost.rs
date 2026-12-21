@@ -131,7 +131,7 @@ async fn run(opt: Opt) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
 
     let info = PairInfo {
-        version: PROTO_VERSION,
+        version: streambeam_proto::PAIR_PAYLOAD_VERSION,
         host_name: "fakehost".into(),
         host_pubkey: identity.public_key(),
         addrs,
@@ -205,7 +205,15 @@ async fn handle(
         return Err("first message must be Hello".into());
     };
 
-    if proto_version != PROTO_VERSION {
+    // `STREAMBEAM_FAKEHOST_PROTO=6` makes this behave like a host from before
+    // version negotiation (exact match only), to test client fallback.
+    let legacy_v6 = std::env::var("STREAMBEAM_FAKEHOST_PROTO").is_ok_and(|v| v == "6");
+    let negotiated = if legacy_v6 {
+        (proto_version == 6).then_some(6)
+    } else {
+        streambeam_proto::negotiate(proto_version)
+    };
+    let Some(negotiated) = negotiated else {
         write_msg(
             &mut send,
             &HostMsg::PairReject {
@@ -213,8 +221,20 @@ async fn handle(
             },
         )
         .await?;
+        // Like the real host: let the reason reach the client before closing.
+        if send.finish().is_ok() {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send.stopped()).await;
+        }
         return Ok(());
-    }
+    };
+    let ack = if negotiated >= 7 {
+        HostMsg::PairAccepted {
+            proto_version: negotiated,
+            can_control: true,
+        }
+    } else {
+        HostMsg::PairAck
+    };
 
     let client_pk = peer_pubkey(&conn)?;
     let exporter = export_pairing_secret(&conn)?;
@@ -226,12 +246,12 @@ async fn handle(
 
     match decision {
         HelloDecision::AcceptedNewPair => {
-            eprintln!("paired new client: {client_name}");
-            write_msg(&mut send, &HostMsg::PairAck).await?;
+            eprintln!("paired new client: {client_name} (protocol v{negotiated})");
+            write_msg(&mut send, &ack).await?;
         }
         HelloDecision::AcceptedKnown => {
-            eprintln!("known client: {client_name}");
-            write_msg(&mut send, &HostMsg::PairAck).await?;
+            eprintln!("known client: {client_name} (protocol v{negotiated})");
+            write_msg(&mut send, &ack).await?;
         }
         HelloDecision::Rejected(reason) => {
             eprintln!("pair rejected for {client_name}: {reason}");

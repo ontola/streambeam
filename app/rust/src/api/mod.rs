@@ -338,6 +338,18 @@ pub fn set_device_name(name: String) {
     crate::store::set_device_name(&name);
 }
 
+/// Whether text clipboard sync is on for this device (off by default).
+#[flutter_rust_bridge::frb(sync)]
+pub fn clipboard_sync_enabled() -> bool {
+    crate::store::clipboard_sync_enabled()
+}
+
+/// Turn text clipboard sync on or off for this device, persistently.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_clipboard_sync_enabled(on: bool) -> Result<(), String> {
+    crate::store::set_clipboard_sync_enabled(on)
+}
+
 #[derive(Debug, Clone)]
 pub struct StreamStats {
     pub width: u16,
@@ -795,6 +807,7 @@ async fn desktop_stream_loop(
     // `playback_frames_rendered()` work identically to the Android path
     // (the player UI polls them regardless of platform).
     crate::playback::reset();
+    crate::playback::set_can_control(session.can_control);
     crate::playback::set_displays(session.displays.clone(), session.selected_display_id);
     crate::playback::set_session(
         session.width,
@@ -1172,13 +1185,21 @@ pub struct HostClientInfo {
     pub name: String,
     pub addr: String,
     pub host_pubkey: Vec<u8>,
+    /// `false` when this device is view-only on this host.
+    pub can_control: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct HostPairRequest {
     pub id: u64,
+    /// Self-reported by the device; anyone can pick any name.
     pub client_name: String,
     pub client_addr: String,
+    /// The device scanned this host's current QR code. When `false` it only
+    /// found the host on the network and the prompt must say so.
+    pub proof_verified: bool,
+    /// Short form of the device key, e.g. `ab12-cd34-ef56`.
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1286,6 +1307,7 @@ pub fn host_snapshot() -> HostSnapshot {
                     name: c.name,
                     addr: c.addr,
                     host_pubkey: c.pubkey,
+                    can_control: c.can_control,
                 })
                 .collect(),
             viewers: s
@@ -1295,12 +1317,15 @@ pub fn host_snapshot() -> HostSnapshot {
                     name: c.name,
                     addr: c.addr,
                     host_pubkey: c.pubkey,
+                    can_control: c.can_control,
                 })
                 .collect(),
             pending_approval: s.pending_approval.map(|p| HostPairRequest {
                 id: p.id,
                 client_name: p.client_name,
                 client_addr: p.client_addr,
+                proof_verified: p.proof_verified,
+                fingerprint: p.fingerprint,
             }),
         };
     }
@@ -1352,6 +1377,45 @@ pub fn host_disconnect_client(addr: String) -> Result<bool, String> {
         let _ = addr;
         Err("hosting is not supported on this platform".into())
     }
+}
+
+/// Make a connected device view-only (`allow = false`) or give it control
+/// back. Persists with the pairing and applies to the live session at once.
+#[flutter_rust_bridge::frb(sync)]
+pub fn host_set_client_control(addr: String, allow: bool) -> Result<bool, String> {
+    #[cfg(any(target_os = "windows", target_os = "android", target_os = "macos"))]
+    return crate::host::set_client_control(&addr, allow);
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
+    {
+        let _ = (addr, allow);
+        Err("hosting is not supported on this platform".into())
+    }
+}
+
+/// A rumble level the host's game asked for on one of our forwarded pads.
+#[derive(Debug, Clone)]
+pub struct RumbleCommand {
+    pub pad: u8,
+    /// Low-frequency (left, heavy) motor, 0..=65535.
+    pub low: u16,
+    /// High-frequency (right, light) motor, 0..=65535.
+    pub high: u16,
+}
+
+/// Drain pending rumble levels (newest per pad). Polled by the gamepad
+/// forwarder while it is active.
+#[flutter_rust_bridge::frb(sync)]
+pub fn take_rumble() -> Vec<RumbleCommand> {
+    crate::playback::take_rumble()
+        .into_iter()
+        .map(|(pad, low, high)| RumbleCommand { pad, low, high })
+        .collect()
+}
+
+/// `false` when the host this device is watching made it view-only.
+#[flutter_rust_bridge::frb(sync)]
+pub fn session_can_control() -> bool {
+    crate::playback::can_control()
 }
 
 #[flutter_rust_bridge::frb(sync)]

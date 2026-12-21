@@ -89,6 +89,9 @@ abstract class StreambeamFfiApiImplPlatform
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<RumbleCommand> dco_decode_list_rumble_command(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -105,6 +108,9 @@ abstract class StreambeamFfiApiImplPlatform
 
   @protected
   PlaybackDisplay dco_decode_playback_display(dynamic raw);
+
+  @protected
+  RumbleCommand dco_decode_rumble_command(dynamic raw);
 
   @protected
   SavedHostInfo dco_decode_saved_host_info(dynamic raw);
@@ -207,6 +213,11 @@ abstract class StreambeamFfiApiImplPlatform
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<RumbleCommand> sse_decode_list_rumble_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -229,6 +240,9 @@ abstract class StreambeamFfiApiImplPlatform
 
   @protected
   PlaybackDisplay sse_decode_playback_display(SseDeserializer deserializer);
+
+  @protected
+  RumbleCommand sse_decode_rumble_command(SseDeserializer deserializer);
 
   @protected
   SavedHostInfo sse_decode_saved_host_info(SseDeserializer deserializer);
@@ -363,6 +377,12 @@ abstract class StreambeamFfiApiImplPlatform
   );
 
   @protected
+  void sse_encode_list_rumble_command(
+    List<RumbleCommand> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -391,6 +411,9 @@ abstract class StreambeamFfiApiImplPlatform
     PlaybackDisplay self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_rumble_command(RumbleCommand self, SseSerializer serializer);
 
   @protected
   void sse_encode_saved_host_info(SavedHostInfo self, SseSerializer serializer);

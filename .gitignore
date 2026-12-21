@@ -28,3 +28,4 @@ __pycache__/
 
 # Netlify build output (see netlify.toml)
 /_public
+myeasylog.log

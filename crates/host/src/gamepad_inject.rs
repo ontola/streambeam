@@ -4,7 +4,35 @@
 //! through the generic usbip-win2 driver (bundle once in the Windows installer,
 //! Sunshine-style). Requires a local `viiper server` on port 3242.
 
+use std::sync::OnceLock;
+
 use streambeam_proto::input::InputEvent;
+
+/// A rumble command from a game: `(pad, low_motor, high_motor)`, each motor
+/// 0..=65535 (XInput convention; VIIPER's 0..=255 values are scaled up).
+pub type Rumble = (u8, u16, u16);
+
+fn rumble_bus() -> &'static tokio::sync::broadcast::Sender<Rumble> {
+    static BUS: OnceLock<tokio::sync::broadcast::Sender<Rumble>> = OnceLock::new();
+    BUS.get_or_init(|| tokio::sync::broadcast::channel(64).0)
+}
+
+/// Rumble commands games send to the virtual pads, for the connection
+/// handler to forward to the viewer (`HostMsg::Rumble`). Never fires where
+/// gamepads aren't injected.
+pub fn subscribe_rumble() -> tokio::sync::broadcast::Receiver<Rumble> {
+    rumble_bus().subscribe()
+}
+
+/// Scale a VIIPER/XInput 8-bit motor value to the wire's 16-bit range.
+pub fn motor_to_wire(value: u8) -> u16 {
+    u16::from(value) * 257
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn publish_rumble(pad: u8, low: u8, high: u8) {
+    let _ = rumble_bus().send((pad, motor_to_wire(low), motor_to_wire(high)));
+}
 
 #[cfg(windows)]
 mod imp {
@@ -14,7 +42,9 @@ mod imp {
     use super::InputEvent;
     use viiper_client::client::{DeviceStream, ViiperClient};
     use viiper_client::devices::xbox360::input::Xbox360Input;
+    use viiper_client::devices::xbox360::output::Xbox360Output;
     use viiper_client::types::{Device, DeviceCreateRequest};
+    use viiper_client::wire::DeviceOutput;
 
     const API_ADDR: &str = "127.0.0.1:3242";
 
@@ -129,7 +159,7 @@ mod imp {
                         return;
                     }
                 };
-                let stream = match client.connect_device(bus_id, &device.dev_id) {
+                let mut stream = match client.connect_device(bus_id, &device.dev_id) {
                     Ok(s) => s,
                     Err(e) => {
                         tracing::warn!("VIIPER connect pad {pad} failed: {e}");
@@ -137,6 +167,18 @@ mod imp {
                         return;
                     }
                 };
+                // Rumble from the game arrives as 2-byte output reports
+                // (left/low, right/high motor) on the same device stream.
+                if let Err(e) = stream.on_output(move |reader| {
+                    let mut buf = [0u8; 2];
+                    reader.read_exact(&mut buf)?;
+                    if let Ok(out) = Xbox360Output::from_bytes(&buf) {
+                        super::publish_rumble(pad, out.left, out.right);
+                    }
+                    Ok(())
+                }) {
+                    tracing::warn!("VIIPER pad {pad}: rumble output unavailable: {e}");
+                }
                 tracing::info!(
                     "VIIPER virtual Xbox 360 pad {pad} connected ({})",
                     device.dev_id
@@ -248,3 +290,21 @@ pub fn apply(_event: InputEvent) {}
 
 #[cfg(not(windows))]
 pub fn reset() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn motor_values_span_the_wire_range() {
+        assert_eq!(motor_to_wire(0), 0);
+        assert_eq!(motor_to_wire(255), u16::MAX);
+    }
+
+    #[test]
+    fn published_rumble_reaches_subscribers() {
+        let mut rx = subscribe_rumble();
+        publish_rumble(1, 255, 0);
+        assert_eq!(rx.try_recv().unwrap(), (1, u16::MAX, 0));
+    }
+}

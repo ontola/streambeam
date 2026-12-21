@@ -3,17 +3,17 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use streambeam_net::{
     Advertiser, HelloVerdict, Identity, PairingStore, advertise_ips, export_pairing_secret,
     peer_pubkey, read_msg, server_config, write_msg,
 };
-use streambeam_proto::PROTO_VERSION;
 use streambeam_proto::control::{AudioParams, ClientMsg, HostInputMode, HostMsg};
 use streambeam_proto::fec::{encode_audio_packet, encode_video_frame};
 use streambeam_proto::input::InputEvent;
 use streambeam_proto::pair::PairInfo;
+use streambeam_proto::{MIN_PROTO_VERSION, PAIR_PAYLOAD_VERSION, PROTO_VERSION, negotiate};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::oneshot;
 
@@ -21,6 +21,7 @@ use crate::active_stream::{ActiveStreamTracker, CloseableConn};
 use crate::audio::OpusCatalog;
 use crate::encode::{Codec, VideoEncoder, default_bitrate_bps};
 use crate::mock::MockEncoder;
+use crate::pairing_gate::{APPROVAL_TIMEOUT, ApprovalGate, fingerprint};
 
 impl CloseableConn for quinn::Connection {
     fn close_stream(&self) {
@@ -156,6 +157,8 @@ pub struct HostControls {
     clipboard_to_client: tokio::sync::watch::Sender<(u64, String)>,
     clipboard_from_client: Mutex<Option<String>>,
     clipboard_revision: AtomicU64,
+    /// One-at-a-time + cooldown limits on the "Pair with this device?" prompt.
+    approval_gate: ApprovalGate,
 }
 
 #[derive(Clone)]
@@ -164,6 +167,15 @@ pub struct ClientEntry {
     pub addr: SocketAddr,
     pub pubkey: [u8; 32],
     disconnect: tokio::sync::watch::Sender<bool>,
+    /// Whether this device may control the host right now (view-only when
+    /// `false`); flipped live by [`HostControls::set_can_control`].
+    control: tokio::sync::watch::Sender<bool>,
+}
+
+impl ClientEntry {
+    pub fn can_control(&self) -> bool {
+        *self.control.borrow()
+    }
 }
 
 impl Default for HostControls {
@@ -189,6 +201,7 @@ impl HostControls {
             clipboard_to_client,
             clipboard_from_client: Mutex::new(None),
             clipboard_revision: AtomicU64::new(0),
+            approval_gate: ApprovalGate::new(),
         }
     }
 
@@ -287,6 +300,30 @@ impl HostControls {
         true
     }
 
+    /// Make a paired device view-only (`allow = false`) or give it control
+    /// back, persistently and for its live session. Returns `false` when no
+    /// connected client has that address.
+    pub fn set_can_control(&self, addr: SocketAddr, allow: bool) -> bool {
+        let pubkey = {
+            let clients = self.clients.lock().unwrap();
+            let Some(entry) = clients.iter().find(|c| c.addr == addr) else {
+                return false;
+            };
+            entry.control.send_replace(allow);
+            entry.pubkey
+        };
+        if let Some((store, path)) = &*self.pairing.lock().unwrap() {
+            let mut store = store.lock().unwrap();
+            store.set_can_control(&pubkey, allow);
+            if let Some(path) = path
+                && let Err(e) = store.save_to(path)
+            {
+                log!("failed to persist control permission: {e}");
+            }
+        }
+        true
+    }
+
     pub fn is_discoverable(&self) -> bool {
         self.discoverable.load(Ordering::Relaxed)
     }
@@ -349,8 +386,16 @@ impl Drop for ClientGuard {
 /// (allow) or `false` (deny) on [`respond`](Self::respond). Dropping the
 /// sender counts as a denial.
 pub struct PairApproval {
+    /// Self-reported by the device: never proof of identity on its own.
     pub client_name: String,
     pub client_addr: SocketAddr,
+    /// `true` when the device proved it scanned this host's current QR code.
+    /// `false` means it merely found the host on the network; the UI must
+    /// say so, since anyone on the LAN can send such a request.
+    pub proof_verified: bool,
+    /// Short form of the device key (see [`fingerprint`]), so two devices
+    /// with the same name can be told apart.
+    pub fingerprint: String,
     pub respond: oneshot::Sender<bool>,
 }
 
@@ -543,10 +588,6 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
             path.display()
         );
     }
-    let token = store.lock().unwrap().mint_token(config.token_ttl_secs);
-    let expires_unix =
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + config.token_ttl_secs;
-
     let endpoint = quinn::Endpoint::server(server_config(&identity)?, config.listen)?;
     let addr = endpoint.local_addr()?;
     let addrs = pairing_addrs(addr);
@@ -604,24 +645,35 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
         None
     };
 
-    let info = PairInfo {
-        version: PROTO_VERSION,
+    let publisher = Arc::new(PairingPublisher {
+        store: store.clone(),
         host_name: config.host_name.clone(),
         host_pubkey: identity.public_key(),
         addrs,
-        token,
-        expires_unix,
-    };
-    let payload = info.encode_payload()?;
-    // The QR carries the streambeam.eu link form: it opens the app directly
-    // when installed, or the download/fallback page when not. The raw sbm1:
-    // line stays on stdout for piping into devclient/playclient.
-    let link = info.encode_url()?;
-
-    println!("{payload}");
-    crate::qr::print_terminal(&link);
-    if let Some(tx) = &config.pairing_payload_tx {
-        let _ = tx.send(link);
+        ttl_secs: config.token_ttl_secs,
+        payload_tx: config.pairing_payload_tx.clone(),
+    });
+    // The first code goes to stdout (scripts pipe it); later codes only to
+    // the UI/stderr so stdout stays exactly one `sbm1:` line.
+    publisher.publish(true)?;
+    {
+        // A pairing code is single-use and expires: mint a fresh one as soon
+        // as the current one is spent or stale, so a second device can pair
+        // without restarting the host and the on-screen QR never goes dead.
+        let publisher = publisher.clone();
+        let controls = controls.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(TOKEN_REFRESH_POLL).await;
+                if controls.is_shutdown_requested() {
+                    break;
+                }
+                let spent = publisher.store.lock().unwrap().active_token().is_none();
+                if spent && let Err(e) = publisher.publish(false) {
+                    log!("could not mint a new pairing code: {e}");
+                }
+            }
+        });
     }
     log!("streambeam-host listening on {addr} — scan QR or paste sbm1: into the Android app");
     log!("LAN addresses: {:?}", pairing_addrs(addr));
@@ -691,6 +743,49 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
     endpoint.close(0u32.into(), b"host stopped");
     endpoint.wait_idle().await;
     Ok(())
+}
+
+/// How often the host checks whether its pairing code was used or expired.
+const TOKEN_REFRESH_POLL: Duration = Duration::from_secs(2);
+
+/// Mints pairing codes and hands them to stdout/terminal/UI.
+struct PairingPublisher {
+    store: Arc<Mutex<PairingStore>>,
+    host_name: String,
+    host_pubkey: [u8; 32],
+    addrs: Vec<SocketAddr>,
+    ttl_secs: u64,
+    payload_tx: Option<std::sync::mpsc::Sender<String>>,
+}
+
+impl PairingPublisher {
+    fn publish(&self, first: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let token = self.store.lock().unwrap().mint_token(self.ttl_secs);
+        let expires_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + self.ttl_secs;
+        let info = PairInfo {
+            version: PAIR_PAYLOAD_VERSION,
+            host_name: self.host_name.clone(),
+            host_pubkey: self.host_pubkey,
+            addrs: self.addrs.clone(),
+            token,
+            expires_unix,
+        };
+        // The QR carries the streambeam.eu link form: it opens the app
+        // directly when installed, or the download/fallback page when not.
+        let link = info.encode_url()?;
+        if first {
+            // The raw sbm1: line stays on stdout for piping into
+            // devclient/playclient.
+            println!("{}", info.encode_payload()?);
+        } else {
+            log!("new pairing code ready (the previous one was used or expired)");
+        }
+        crate::qr::print_terminal(&link);
+        if let Some(tx) = &self.payload_tx {
+            let _ = tx.send(link);
+        }
+        Ok(())
+    }
 }
 
 /// The addresses a peer can actually reach this host on, expanding an
@@ -772,30 +867,37 @@ async fn handle_client(
         return Err("first message must be Hello".into());
     };
 
-    if proto_version != PROTO_VERSION {
+    let Some(negotiated) = negotiate(proto_version) else {
         write_msg(
             &mut send,
             &HostMsg::PairReject {
-                reason: format!("unsupported proto version {proto_version}"),
+                reason: format!(
+                    "unsupported proto version {proto_version}: this host speaks \
+                     {MIN_PROTO_VERSION} to {PROTO_VERSION}; update the app"
+                ),
             },
         )
         .await?;
         finish_rejection(&mut send).await;
         return Ok(());
-    }
+    };
 
     let client_pk = peer_pubkey(&conn)?;
     let exporter = export_pairing_secret(&conn)?;
     // Evaluate under the lock, but never hold it across the user-approval await.
-    let verdict = store
-        .lock()
-        .unwrap()
-        .evaluate_hello(client_pk, pair_proof, &exporter);
+    // Remember which code a QR-verified client proved, so two devices racing
+    // with the same code can't both be enrolled by one single-use token.
+    let (verdict, token_at_eval) = {
+        let store = store.lock().unwrap();
+        (
+            store.evaluate_hello(client_pk, pair_proof, &exporter),
+            store.active_token(),
+        )
+    };
 
     match verdict {
         HelloVerdict::AcceptedKnown => {
             log!("known client: {client_name}");
-            write_msg(&mut send, &HostMsg::PairAck).await?;
         }
         HelloVerdict::Rejected(reason) => {
             log!("pair rejected for {client_name}: {reason}");
@@ -823,11 +925,42 @@ async fn handle_client(
                 finish_rejection(&mut send).await;
                 return Ok(());
             }
+            let ip = conn.remote_address().ip();
+            let ticket = match controls
+                .approval_gate
+                .try_begin(ip, proof_verified, Instant::now())
+            {
+                Ok(ticket) => ticket,
+                Err(reason) => {
+                    log!("pair request from {client_name} ({ip}) held back: {reason}");
+                    write_msg(
+                        &mut send,
+                        &HostMsg::PairReject {
+                            reason: reason.into(),
+                        },
+                    )
+                    .await?;
+                    finish_rejection(&mut send).await;
+                    return Ok(());
+                }
+            };
+            let approval = PairApproval {
+                client_name: client_name.clone(),
+                client_addr: conn.remote_address(),
+                proof_verified,
+                fingerprint: fingerprint(&client_pk),
+                respond: oneshot::channel().0,
+            };
             let approved = tokio::select! {
-                approved = request_approval(approval_tx.as_ref(), &client_name, conn.remote_address()) => approved,
+                approved = request_approval(approval_tx.as_ref(), approval) => approved,
+                _ = tokio::time::sleep(APPROVAL_TIMEOUT) => {
+                    log!("pairing prompt for {client_name} timed out");
+                    false
+                }
                 _ = conn.closed() => return Ok(()),
             };
             if !approved {
+                ticket.denied(Instant::now());
                 log!("user declined pairing for {client_name}");
                 write_msg(
                     &mut send,
@@ -839,13 +972,39 @@ async fn handle_client(
                 finish_rejection(&mut send).await;
                 return Ok(());
             }
+            drop(ticket);
 
-            store
-                .lock()
-                .unwrap()
-                .commit_new_pair(client_pk, &client_name);
+            if proof_verified {
+                let committed = {
+                    let mut store = store.lock().unwrap();
+                    let still_valid =
+                        store.active_token().is_some() && store.active_token() == token_at_eval;
+                    if still_valid {
+                        store.commit_new_pair(client_pk, &client_name);
+                    }
+                    still_valid
+                };
+                if !committed {
+                    log!("pair rejected for {client_name}: pairing code already used");
+                    write_msg(
+                        &mut send,
+                        &HostMsg::PairReject {
+                            reason: "pairing code was already used; scan the new QR code".into(),
+                        },
+                    )
+                    .await?;
+                    finish_rejection(&mut send).await;
+                    return Ok(());
+                }
+            } else {
+                // Interactive trust-on-first-use: the person approved it, but
+                // the QR code stays valid for the device it was meant for.
+                store
+                    .lock()
+                    .unwrap()
+                    .enroll_approved(client_pk, &client_name);
+            }
             log!("paired new client: {client_name}");
-            write_msg(&mut send, &HostMsg::PairAck).await?;
             if let Some(path) = &paired_store {
                 store
                     .lock()
@@ -856,13 +1015,33 @@ async fn handle_client(
         }
     }
 
+    let can_control = store.lock().unwrap().can_control(&client_pk);
+    if negotiated >= 7 {
+        write_msg(
+            &mut send,
+            &HostMsg::PairAccepted {
+                proto_version: negotiated,
+                can_control,
+            },
+        )
+        .await?;
+    } else {
+        write_msg(&mut send, &HostMsg::PairAck).await?;
+    }
+    if !can_control {
+        log!("{client_name} is view-only: its input will be ignored");
+    }
+
     // Accepted — track it in the shared list until this handler returns.
     let (disconnect_tx, mut disconnect_rx) = tokio::sync::watch::channel(false);
+    let (control_tx, mut control_rx) = tokio::sync::watch::channel(can_control);
+    let input_control = control_tx.subscribe();
     controls.add_client(ClientEntry {
         name: client_name.clone(),
         addr: conn.remote_address(),
         pubkey: client_pk,
         disconnect: disconnect_tx,
+        control: control_tx,
     });
     let _client_guard = ClientGuard {
         controls: controls.clone(),
@@ -878,8 +1057,13 @@ async fn handle_client(
             match input_conn.accept_uni().await {
                 Ok(recv) => {
                     log!("input stream opened");
-                    if let Err(e) =
-                        handle_input_stream(recv, input_controls.clone(), &input_lease).await
+                    if let Err(e) = handle_input_stream(
+                        recv,
+                        input_controls.clone(),
+                        &input_lease,
+                        input_control.clone(),
+                    )
+                    .await
                     {
                         log!("input stream ended: {e}");
                     }
@@ -909,6 +1093,7 @@ async fn handle_client(
     // ~16x/sec — the "fps very inconsistent" / "data rate collapses" reports.
     let mut last_invalidate = std::time::Instant::now();
     let mut clipboard_rx = controls.clipboard_to_client.subscribe();
+    let mut rumble_rx = crate::gamepad_inject::subscribe_rumble();
 
     loop {
         let msg: Option<ClientMsg> = tokio::select! {
@@ -924,6 +1109,32 @@ async fn handle_client(
                 if streaming {
                     let text = clipboard_rx.borrow_and_update().1.clone();
                     write_msg(&mut send, &HostMsg::ClipboardText { text }).await?;
+                }
+                None
+            }
+            rumble = rumble_rx.recv() => {
+                match rumble {
+                    // Only the device actually playing feels the rumble.
+                    Ok((pad, low, high))
+                        if streaming
+                            && *control_rx.borrow()
+                            && controls.is_active_stream(conn.remote_address()) =>
+                    {
+                        write_msg(&mut send, &HostMsg::Rumble { pad, low, high }).await?;
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
+                }
+                None
+            }
+            changed = control_rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let allow = *control_rx.borrow_and_update();
+                log!("{client_name} control permission now {allow}");
+                if negotiated >= 7 {
+                    write_msg(&mut send, &HostMsg::ControlChanged { can_control: allow }).await?;
                 }
                 None
             }
@@ -1224,6 +1435,9 @@ async fn handle_client(
                 }
                 log!("client requested bitrate {kbps} kbps");
             }
+            ClientMsg::RequestPower { .. } if !*control_rx.borrow() => {
+                log!("ignored power request from view-only {client_name}");
+            }
             ClientMsg::RequestPower { action } => {
                 log!("power request from {client_name}: {action:?}");
                 // Ack first: the QUIC connection dies the instant the box
@@ -1251,12 +1465,24 @@ async fn handle_input_stream(
     mut recv: quinn::RecvStream,
     controls: Arc<HostControls>,
     input_lease: &crate::input_session::Lease<fn(InputEvent)>,
+    control: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Called only after Hello authorization; the connection task owns cleanup.
     let mut buf = Vec::new();
+    let mut was_allowed = true;
     let result = async {
         loop {
             let event: InputEvent = read_msg(&mut recv, &mut buf).await?;
+            if !*control.borrow() {
+                // View-only: drop everything, and let go of anything this
+                // device was holding when control was taken away.
+                if was_allowed {
+                    input_lease.release();
+                    was_allowed = false;
+                }
+                continue;
+            }
+            was_allowed = true;
             match event {
                 InputEvent::ClipboardText { text } => controls.receive_remote_clipboard(text),
                 other => input_lease.apply(other),
@@ -1272,29 +1498,24 @@ async fn handle_input_stream(
 
 /// Ask the UI to approve a new device and wait for the answer.
 ///
-/// With no UI wired (headless host) a valid token is trusted and auto-approved.
+/// With no UI wired (headless host) only a QR-verified request gets here
+/// (proof-less ones are refused earlier) and it is auto-approved.
 /// If the UI thread hangs up without answering, the request is denied.
 async fn request_approval(
     approval_tx: Option<&std::sync::mpsc::Sender<PairApproval>>,
-    client_name: &str,
-    client_addr: SocketAddr,
+    mut approval: PairApproval,
 ) -> bool {
     let Some(tx) = approval_tx else {
-        return true;
+        return approval.proof_verified;
     };
     let (respond, answer) = oneshot::channel();
-    if tx
-        .send(PairApproval {
-            client_name: client_name.to_owned(),
-            client_addr,
-            respond,
-        })
-        .is_err()
-    {
+    approval.respond = respond;
+    let label = format!("{} ({})", approval.client_name, approval.client_addr);
+    if tx.send(approval).is_err() {
         // UI thread is gone — fail closed.
         return false;
     }
-    log!("awaiting host approval for {client_name} ({client_addr})");
+    log!("awaiting host approval for {label}");
     answer.await.unwrap_or(false)
 }
 
@@ -1797,6 +2018,7 @@ mod clipboard_tests {
             addr,
             pubkey: [7; 32],
             disconnect,
+            control: tokio::sync::watch::channel(true).0,
         });
 
         assert!(controls.disconnect(addr));

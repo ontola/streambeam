@@ -2,12 +2,16 @@ package io.streambeam.streambeam
 
 import android.app.Activity
 import android.hardware.input.InputManager
+import android.os.Build
+import android.os.CombinedVibration
+import android.os.VibrationEffect
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
 import kotlin.math.abs
 
 private data class AxisSpec(
@@ -63,9 +67,69 @@ class GamepadBridge(
                 }
             },
         )
+        MethodChannel(messenger, "streambeam/gamepad_rumble").setMethodCallHandler { call, result ->
+            if (call.method != "rumble") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val id = call.argument<String>("gamepadId")?.toIntOrNull()
+            val low = call.argument<Double>("low") ?: 0.0
+            val high = call.argument<Double>("high") ?: 0.0
+            if (id != null) rumble(id, low, high)
+            result.success(null)
+        }
         inputManager.registerInputDeviceListener(this, null)
         refreshDevices()
         attachDecorMotionListener()
+    }
+
+    /**
+     * XInput rumble is a level that holds until the game changes it, so a
+     * non-zero level runs as a long one-shot that the next command replaces,
+     * and zero cancels. Two-motor pads (API 31+) get each motor separately.
+     */
+    private fun rumble(deviceId: Int, low: Double, high: Double) {
+        val device = devices[deviceId] ?: return
+        fun amp(v: Double) = (v.coerceIn(0.0, 1.0) * 255).toInt()
+        val holdMs = 10_000L
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val manager = device.vibratorManager
+                val ids = manager.vibratorIds
+                if (ids.isEmpty()) return
+                if (amp(low) == 0 && amp(high) == 0) {
+                    manager.cancel()
+                    return
+                }
+                val combined = if (ids.size >= 2) {
+                    val builder = CombinedVibration.startParallel()
+                    if (amp(low) > 0) {
+                        builder.addVibrator(ids[0], VibrationEffect.createOneShot(holdMs, amp(low)))
+                    }
+                    if (amp(high) > 0) {
+                        builder.addVibrator(ids[1], VibrationEffect.createOneShot(holdMs, amp(high)))
+                    }
+                    builder.combine()
+                } else {
+                    CombinedVibration.createParallel(
+                        VibrationEffect.createOneShot(holdMs, maxOf(amp(low), amp(high))),
+                    )
+                }
+                manager.vibrate(combined)
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = device.vibrator
+                if (!vibrator.hasVibrator()) return
+                val level = maxOf(amp(low), amp(high))
+                if (level == 0) {
+                    vibrator.cancel()
+                } else {
+                    vibrator.vibrate(VibrationEffect.createOneShot(holdMs, level))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "rumble failed on ${device.name}: $e")
+        }
     }
 
     fun dispose() {

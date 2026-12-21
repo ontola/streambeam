@@ -46,11 +46,8 @@ pub fn load(path: &Path) -> Result<Option<SavedHost>, Box<dyn std::error::Error 
 }
 
 pub fn save(path: &Path, host: &SavedHost) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let data = serde_json::to_string_pretty(host)?;
-    std::fs::write(path, data)?;
+    streambeam_net::write_private(path, data.as_bytes())?;
     Ok(())
 }
 

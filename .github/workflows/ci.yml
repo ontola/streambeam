@@ -48,6 +48,16 @@ jobs:
       - run: cargo test --workspace --locked
       # Warnings remain visible; compilation failures are blocking.
       - run: cargo clippy --workspace --all-targets --locked
+      # The app's Rust crate is its own workspace: test and lint it too
+      # (platform-specific modules are cfg-gated; the shared logic runs here).
+      - run: cargo test --manifest-path app/rust/Cargo.toml --locked
+      - run: cargo clippy --manifest-path app/rust/Cargo.toml --all-targets --locked
+      # The Windows service and host paths only compile for Windows: a
+      # cross type-check catches breakage before the slower Windows job.
+      - run: sudo apt-get install -y gcc-mingw-w64-x86-64
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: cargo check -p streambeam-svc -p streambeam-host --target x86_64-pc-windows-gnu --locked
+      - run: cargo check --manifest-path app/rust/Cargo.toml --target x86_64-pc-windows-gnu --locked
 
   windows-release:
     name: Windows x64 release app and host

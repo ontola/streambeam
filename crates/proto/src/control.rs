@@ -155,6 +155,20 @@ pub enum HostMsg {
         mac: [u8; 6],
         broadcast: Option<SocketAddr>,
     },
+    /// v7 replacement for [`HostMsg::PairAck`], sent only to a client whose
+    /// `Hello` announced v7 or later. `proto_version` is the negotiated
+    /// version (the lower of both sides'); `can_control` is `false` when the
+    /// host owner made this device view-only, in which case the host ignores
+    /// its input, clipboard and power requests.
+    PairAccepted {
+        proto_version: u8,
+        can_control: bool,
+    },
+    /// v7: the host owner changed whether this device may control the host
+    /// during the session.
+    ControlChanged {
+        can_control: bool,
+    },
 }
 
 #[cfg(test)]
@@ -210,6 +224,36 @@ mod tests {
         let bytes = frame::encode_frame(&msg).unwrap();
         let (decoded, _) = frame::decode_frame::<HostMsg>(&bytes).unwrap();
         assert_eq!(decoded, msg);
+    }
+
+    #[test]
+    fn v7_messages_append_after_v6_variants() {
+        // A v6 peer decodes by variant index: the v6 variants must keep their
+        // positions, and the v7 ones must come after them.
+        let ack = postcard::to_allocvec(&HostMsg::PairAck).unwrap();
+        assert_eq!(ack[0], 0);
+        let wake = postcard::to_allocvec(&HostMsg::WakeInfo {
+            mac: [0; 6],
+            broadcast: None,
+        })
+        .unwrap();
+        let accepted = postcard::to_allocvec(&HostMsg::PairAccepted {
+            proto_version: 7,
+            can_control: true,
+        })
+        .unwrap();
+        assert!(accepted[0] > wake[0]);
+        for msg in [
+            HostMsg::PairAccepted {
+                proto_version: 7,
+                can_control: false,
+            },
+            HostMsg::ControlChanged { can_control: true },
+        ] {
+            let bytes = frame::encode_frame(&msg).unwrap();
+            let (decoded, _) = frame::decode_frame::<HostMsg>(&bytes).unwrap();
+            assert_eq!(decoded, msg);
+        }
     }
 
     #[test]

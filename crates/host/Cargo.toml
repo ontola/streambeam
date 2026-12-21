@@ -88,6 +88,7 @@ windows = { version = "0.61", features = [
 core-graphics2 = { version = "0.5.2", default-features = false, features = ["display", "event", "link"] }
 
 [dev-dependencies]
+streambeam-core = { workspace = true }
 
 [[bin]]
 name = "streambeam-host"
