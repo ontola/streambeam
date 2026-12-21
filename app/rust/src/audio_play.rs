@@ -165,17 +165,151 @@ mod sink {
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use sink::fill_f32;
 
-/// Windows watch audio needs a WASAPI render sink — pending the next
-/// Windows-box session (cpal was rejected: its coreaudio-sys/bindgen build
-/// breaks the macOS app build this repo must keep working).
+/// Windows: a shared-mode WASAPI render client on the default output
+/// device, fed 48 kHz stereo i16 that Windows converts to the mix format
+/// (`AUTOCONVERTPCM`), so no resampler is needed here. A dedicated thread
+/// polls every 5 ms against a 60 ms buffer, the same pattern as the host's
+/// loopback capture; a device change ends that client and it reopens.
 #[cfg(windows)]
 mod sink {
-    use super::Ring;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::JoinHandle;
 
-    pub struct Sink;
+    use windows::Win32::Media::Audio::{
+        AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient,
+        IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
 
-    pub fn start(_ring: Ring) -> Result<Sink, String> {
-        Err("audio playback not yet implemented on Windows watch".into())
+    use super::{CHANNELS, Ring, SAMPLE_RATE, fill};
+
+    pub struct Sink {
+        stop: Arc<AtomicBool>,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    pub fn start(ring: Ring) -> Result<Sink, String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let thread_stop = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("sb-audio-wasapi".into())
+            .spawn(move || {
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                }
+                let mut first = Some(ready_tx);
+                while !thread_stop.load(Ordering::Relaxed) {
+                    let result = unsafe { render_until_stopped(&ring, &thread_stop, &mut first) };
+                    if let Err(e) = result {
+                        if let Some(tx) = first.take() {
+                            let _ = tx.send(Err(e));
+                            break;
+                        }
+                        log::warn!("audio playback: {e}; reopening the output device");
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                }
+                unsafe { CoUninitialize() };
+            })
+            .map_err(|e| format!("spawn WASAPI thread: {e}"))?;
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(Sink {
+                stop,
+                thread: Some(thread),
+            }),
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e)
+            }
+            Err(_) => Err("WASAPI thread exited during startup".into()),
+        }
+    }
+
+    unsafe fn render_until_stopped(
+        ring: &Ring,
+        stop: &AtomicBool,
+        ready: &mut Option<std::sync::mpsc::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        let e = |what: &str, err: windows::core::Error| format!("{what}: {err}");
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+                .map_err(|err| e("MMDeviceEnumerator", err))?;
+        let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
+            .map_err(|err| e("no default output device", err))?;
+        let client: IAudioClient =
+            unsafe { device.Activate(CLSCTX_ALL, None) }.map_err(|err| e("Activate", err))?;
+
+        let block_align = (CHANNELS * 2) as u16;
+        let format = WAVEFORMATEX {
+            wFormatTag: 1, // WAVE_FORMAT_PCM
+            nChannels: CHANNELS as u16,
+            nSamplesPerSec: SAMPLE_RATE,
+            nAvgBytesPerSec: SAMPLE_RATE * u32::from(block_align),
+            nBlockAlign: block_align,
+            wBitsPerSample: 16,
+            cbSize: 0,
+        };
+        // 60 ms shared buffer (100 ns units): small enough for low latency,
+        // large enough that 5 ms polling never underruns.
+        unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                600_000,
+                0,
+                &format,
+                None,
+            )
+        }
+        .map_err(|err| e("IAudioClient::Initialize", err))?;
+        let buffer_frames =
+            unsafe { client.GetBufferSize() }.map_err(|err| e("GetBufferSize", err))?;
+        let render: IAudioRenderClient =
+            unsafe { client.GetService() }.map_err(|err| e("IAudioRenderClient", err))?;
+        unsafe { client.Start() }.map_err(|err| e("IAudioClient::Start", err))?;
+        if let Some(tx) = ready.take() {
+            let _ = tx.send(Ok(()));
+        }
+        log::info!("audio playback: WASAPI output running (48 kHz stereo, {buffer_frames} frames)");
+
+        let mut frac = 0.0;
+        let result = (|| -> Result<(), String> {
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                let padding = unsafe { client.GetCurrentPadding() }
+                    .map_err(|err| e("GetCurrentPadding", err))?;
+                let frames = buffer_frames.saturating_sub(padding);
+                if frames == 0 {
+                    continue;
+                }
+                let ptr = unsafe { render.GetBuffer(frames) }.map_err(|err| e("GetBuffer", err))?;
+                // SAFETY: WASAPI hands out `frames * nBlockAlign` writable
+                // bytes of our 16-bit interleaved format until ReleaseBuffer.
+                let out = unsafe {
+                    std::slice::from_raw_parts_mut(ptr.cast::<i16>(), frames as usize * CHANNELS)
+                };
+                fill(ring, out, SAMPLE_RATE, &mut frac);
+                unsafe { render.ReleaseBuffer(frames, 0) }
+                    .map_err(|err| e("ReleaseBuffer", err))?;
+            }
+            Ok(())
+        })();
+        let _ = unsafe { client.Stop() };
+        result
+    }
+
+    impl Drop for Sink {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
     }
 }
 

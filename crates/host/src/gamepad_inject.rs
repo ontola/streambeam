@@ -40,7 +40,6 @@ mod imp {
     use std::sync::{Mutex, OnceLock};
 
     use super::InputEvent;
-    use std::io::Read;
     use viiper_client::client::{DeviceStream, ViiperClient};
     use viiper_client::devices::xbox360::input::Xbox360Input;
     use viiper_client::devices::xbox360::output::Xbox360Output;

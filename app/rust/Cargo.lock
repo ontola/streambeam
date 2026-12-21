@@ -1661,6 +1661,7 @@ dependencies = [
  "streambeam-net",
  "streambeam-proto",
  "tokio",
+ "windows",
 ]
 
 [[package]]
