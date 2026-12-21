@@ -167,6 +167,14 @@ void setCustomDeviceName({required String name}) =>
 Future<void> setDeviceName({required String name}) =>
     StreambeamFfi.instance.api.crateApiSetDeviceName(name: name);
 
+/// Whether text clipboard sync is on for this device (off by default).
+bool clipboardSyncEnabled() =>
+    StreambeamFfi.instance.api.crateApiClipboardSyncEnabled();
+
+/// Turn text clipboard sync on or off for this device, persistently.
+void setClipboardSyncEnabled({required bool on_}) =>
+    StreambeamFfi.instance.api.crateApiSetClipboardSyncEnabled(on_: on_);
+
 String streambeamVersion() =>
     StreambeamFfi.instance.api.crateApiStreambeamVersion();
 

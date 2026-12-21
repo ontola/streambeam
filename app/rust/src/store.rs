@@ -79,3 +79,19 @@ pub fn client_identity_path() -> PathBuf {
 pub fn saved_host_path() -> PathBuf {
     data_dir().join("saved_host.json")
 }
+
+const CLIPBOARD_SYNC_FILE: &str = "clipboard_sync";
+
+/// Whether text clipboard sync with the other side is on. Off by default:
+/// a copied password should not travel to another device unless the person
+/// chose that.
+pub fn clipboard_sync_enabled() -> bool {
+    std::fs::read_to_string(data_dir().join(CLIPBOARD_SYNC_FILE)).is_ok_and(|s| s.trim() == "1")
+}
+
+pub fn set_clipboard_sync_enabled(on: bool) -> Result<(), String> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(CLIPBOARD_SYNC_FILE), if on { "1" } else { "0" })
+        .map_err(|e| e.to_string())
+}

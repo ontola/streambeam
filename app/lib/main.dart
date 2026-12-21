@@ -814,6 +814,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshClipboard() async {
+    if (!readClipboardSync()) {
+      // Discard anything the other side pushed, so turning sync on later
+      // doesn't apply stale text, and never read or send our own clipboard.
+      takeRemoteClipboard();
+      hostTakeRemoteClipboard();
+      return;
+    }
     final remote = takeRemoteClipboard() ?? hostTakeRemoteClipboard();
     if (remote != null && remote != _lastSyncedClipboard) {
       _lastSyncedClipboard = remote;

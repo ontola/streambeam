@@ -982,6 +982,13 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen>
           setState(() => _soundEnabled = on);
           setAudioMuted(muted: !on);
         },
+        clipboardSyncEnabled: readClipboardSync(),
+        onClipboardSyncChanged: (on) {
+          try {
+            setClipboardSyncEnabled(on_: on);
+          } catch (_) {}
+          setState(() {});
+        },
         onStop: _handleStop,
         onKeyboard: _openKeyboard,
         onSleepHost: _handleSleepHost,
@@ -2236,6 +2243,8 @@ class _StreamMenu extends StatelessWidget {
     required this.onToggleUpscale,
     required this.soundEnabled,
     required this.onSoundEnabledChanged,
+    required this.clipboardSyncEnabled,
+    required this.onClipboardSyncChanged,
     required this.onStop,
     required this.onKeyboard,
     required this.onSleepHost,
@@ -2284,6 +2293,8 @@ class _StreamMenu extends StatelessWidget {
   final VoidCallback? onToggleUpscale;
   final bool soundEnabled;
   final ValueChanged<bool> onSoundEnabledChanged;
+  final bool clipboardSyncEnabled;
+  final ValueChanged<bool> onClipboardSyncChanged;
 
   /// Ask the host machine to go to sleep (ends the session by design).
   final VoidCallback onSleepHost;
@@ -2596,6 +2607,17 @@ class _StreamMenu extends StatelessWidget {
                         title: const Text('Sound'),
                         subtitle: Text(
                           "Play the host's audio",
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        dense: compact,
+                        contentPadding: tilePadding,
+                      ),
+                      SwitchListTile(
+                        value: clipboardSyncEnabled,
+                        onChanged: onClipboardSyncChanged,
+                        title: const Text('Share clipboard'),
+                        subtitle: Text(
+                          clipboardSyncText,
                           style: theme.textTheme.bodySmall,
                         ),
                         dense: compact,
@@ -3004,3 +3026,17 @@ class _MenuMetrics {
 
   double get bottom => math.max(insets.bottom, compact ? 8 : 16);
 }
+
+/// The persisted clipboard-sync choice; `false` if it can't be read.
+bool readClipboardSync() {
+  try {
+    return clipboardSyncEnabled();
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Shared explanation for the clipboard toggle (watch and beam screens).
+const clipboardSyncText =
+    'Copy text on one device, paste on the other. Off by default, because '
+    'copied passwords would travel too.';

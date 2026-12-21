@@ -9,6 +9,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'main.dart';
 import 'src/rust/api.dart';
+import 'stream_player.dart' show clipboardSyncText, readClipboardSync;
 import 'ui.dart';
 
 const _logoAsset = 'assets/streambeam-logo.svg';
@@ -868,6 +869,21 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
                         }
                       }
                     : null,
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                secondary: const Icon(Icons.content_paste),
+                title: const Text('Share clipboard'),
+                subtitle: const Text(clipboardSyncText),
+                value: readClipboardSync(),
+                onChanged: (on) {
+                  try {
+                    setClipboardSyncEnabled(on_: on);
+                  } catch (e) {
+                    _setStatus(e.toString(), error: true);
+                  }
+                  setState(() {});
+                },
               ),
               if (_secureDesktop != 'unsupported') ...[
                 const Divider(height: 1),

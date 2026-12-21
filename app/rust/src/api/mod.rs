@@ -338,6 +338,18 @@ pub fn set_device_name(name: String) {
     crate::store::set_device_name(&name);
 }
 
+/// Whether text clipboard sync is on for this device (off by default).
+#[flutter_rust_bridge::frb(sync)]
+pub fn clipboard_sync_enabled() -> bool {
+    crate::store::clipboard_sync_enabled()
+}
+
+/// Turn text clipboard sync on or off for this device, persistently.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_clipboard_sync_enabled(on: bool) -> Result<(), String> {
+    crate::store::set_clipboard_sync_enabled(on)
+}
+
 #[derive(Debug, Clone)]
 pub struct StreamStats {
     pub width: u16,
