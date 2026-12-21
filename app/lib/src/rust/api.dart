@@ -349,6 +349,18 @@ void hostSetAcceptsConnections({required bool on_}) =>
 bool hostDisconnectClient({required String addr}) =>
     StreambeamFfi.instance.api.crateApiHostDisconnectClient(addr: addr);
 
+/// Make a connected device view-only (`allow = false`) or give it control
+/// back. Persists with the pairing and applies to the live session at once.
+bool hostSetClientControl({required String addr, required bool allow}) =>
+    StreambeamFfi.instance.api.crateApiHostSetClientControl(
+      addr: addr,
+      allow: allow,
+    );
+
+/// `false` when the host this device is watching made it view-only.
+bool sessionCanControl() =>
+    StreambeamFfi.instance.api.crateApiSessionCanControl();
+
 bool hostForgetClient({required String addr}) =>
     StreambeamFfi.instance.api.crateApiHostForgetClient(addr: addr);
 
@@ -467,14 +479,19 @@ class HostClientInfo {
   final String addr;
   final Uint8List hostPubkey;
 
+  /// `false` when this device is view-only on this host.
+  final bool canControl;
+
   const HostClientInfo({
     required this.name,
     required this.addr,
     required this.hostPubkey,
+    required this.canControl,
   });
 
   @override
-  int get hashCode => name.hashCode ^ addr.hashCode ^ hostPubkey.hashCode;
+  int get hashCode =>
+      name.hashCode ^ addr.hashCode ^ hostPubkey.hashCode ^ canControl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -483,7 +500,8 @@ class HostClientInfo {
           runtimeType == other.runtimeType &&
           name == other.name &&
           addr == other.addr &&
-          hostPubkey == other.hostPubkey;
+          hostPubkey == other.hostPubkey &&
+          canControl == other.canControl;
 }
 
 class HostPairRequest {

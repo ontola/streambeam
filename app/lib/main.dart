@@ -497,6 +497,9 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     if (lower.contains('errorunknown') || lower.contains('video decoder')) {
       return m;
     }
+    if (lower.contains('superseded')) {
+      return 'Another device took over this stream.';
+    }
     if (lower.contains('pair rejected')) {
       // Already specific (the host's own stated reason) — don't flatten it.
       return m;

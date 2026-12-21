@@ -11,6 +11,15 @@ use crate::error::{NetError, Result};
 pub struct PairedClient {
     pub pubkey: [u8; 32],
     pub name: String,
+    /// `false` makes the device view-only: it may watch, but the host drops
+    /// its input, clipboard and power requests. Pairings stored before this
+    /// field existed keep full control.
+    #[serde(default = "default_can_control")]
+    pub can_control: bool,
+}
+
+fn default_can_control() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -97,6 +106,25 @@ impl PairingStore {
 
     pub fn is_paired(&self, pubkey: &[u8; 32]) -> bool {
         self.paired.iter().any(|c| &c.pubkey == pubkey)
+    }
+
+    /// Whether a paired device may control the host (`false` if unknown).
+    pub fn can_control(&self, pubkey: &[u8; 32]) -> bool {
+        self.paired
+            .iter()
+            .any(|c| &c.pubkey == pubkey && c.can_control)
+    }
+
+    /// Make a paired device view-only (`false`) or give control back.
+    /// Returns `false` when the device isn't paired.
+    pub fn set_can_control(&mut self, pubkey: &[u8; 32], allow: bool) -> bool {
+        match self.paired.iter_mut().find(|c| &c.pubkey == pubkey) {
+            Some(c) => {
+                c.can_control = allow;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Remove a previously paired client (host-initiated "remove device").
@@ -192,6 +220,7 @@ impl PairingStore {
         self.paired.push(PairedClient {
             pubkey: client_pubkey,
             name: client_name.to_owned(),
+            can_control: true,
         });
     }
 
@@ -205,6 +234,7 @@ impl PairingStore {
         self.paired.push(PairedClient {
             pubkey: client_pubkey,
             name: client_name.to_owned(),
+            can_control: true,
         });
     }
 
@@ -271,13 +301,22 @@ mod tests {
         store.paired.push(PairedClient {
             pubkey: [7u8; 32],
             name: "phone".into(),
+            can_control: false,
         });
         store.save_to(&path).unwrap();
 
         let loaded = PairingStore::load_from(&path).unwrap();
         assert_eq!(loaded.paired_clients().len(), 1);
         assert_eq!(loaded.paired_clients()[0].name, "phone");
+        assert!(!loaded.can_control(&[7u8; 32]));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pairings_from_older_builds_keep_control() {
+        let json = r#"{"paired":[{"pubkey":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"name":"old"}]}"#;
+        let file: PersistedPairing = serde_json::from_str(json).unwrap();
+        assert!(file.paired[0].can_control);
     }
 }

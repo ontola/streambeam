@@ -423,6 +423,7 @@ fn play_session_blocking(
 
     let width = i32::from(session.width);
     let height = i32::from(session.height);
+    crate::playback::set_can_control(session.can_control);
     crate::playback::set_session(
         session.width,
         session.height,

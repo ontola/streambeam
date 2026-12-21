@@ -7,12 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use streambeam_net::{
     Identity, build_pair_proof, client_config, export_pairing_secret, read_msg, write_msg,
 };
-use streambeam_proto::PROTO_VERSION;
 use streambeam_proto::control::{
     AudioCaps, AudioParams, ClientMsg, HostInputMode, HostMsg, VideoCaps,
 };
 use streambeam_proto::input::InputEvent;
 use streambeam_proto::pair::PairInfo;
+use streambeam_proto::{MIN_PROTO_VERSION, PROTO_VERSION};
 
 #[derive(Debug)]
 pub struct ClientSession {
@@ -30,6 +30,16 @@ pub struct ClientSession {
     pub input_mode: HostInputMode,
     pub audio: AudioParams,
     pub input: Option<quinn::SendStream>,
+    /// Version both sides agreed on (the lower of the two).
+    pub proto_version: u8,
+    /// `false` when the host owner made this device view-only: the host
+    /// ignores its input, clipboard and power requests.
+    pub can_control: bool,
+}
+
+/// A v6 host refuses any `Hello` that isn't exactly v6, with this reason.
+fn is_version_refusal(e: &(dyn std::error::Error + Send + Sync)) -> bool {
+    e.to_string().contains("unsupported proto version")
 }
 
 /// Turn a QUIC handshake failure into something a user can actually act on,
@@ -109,8 +119,12 @@ pub async fn connect_as_identity(
     video_caps: VideoCaps,
 ) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
     let info = PairInfo::decode_payload(payload)?;
-    if info.version != PROTO_VERSION {
-        return Err(format!("unsupported pair version {}", info.version).into());
+    if !(MIN_PROTO_VERSION..=PROTO_VERSION).contains(&info.version) {
+        return Err(format!(
+            "unsupported pairing code version {}: update the app",
+            info.version
+        )
+        .into());
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     if now > info.expires_unix {
@@ -126,22 +140,39 @@ pub async fn connect_as_identity(
         .ok_or("pairing payload has no addresses")?;
 
     let identity = load_client_identity(identity_path)?;
-    let mut endpoint = quinn::Endpoint::client("[::]:0".parse()?)?;
+    let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr))?;
     endpoint.set_default_client_config(client_config(&identity, info.host_pubkey)?);
 
-    let conn = endpoint
-        .connect(addr, "localhost")?
+    // Speak our newest version first; a host from before negotiation (v6)
+    // refuses that outright, so try once more as v6 on a fresh connection
+    // (the pairing proof is bound to each connection, so it is rebuilt).
+    let mut last_err = None;
+    for version in [PROTO_VERSION, MIN_PROTO_VERSION] {
+        let conn = endpoint
+            .connect(addr, "localhost")?
+            .await
+            .map_err(|e| describe_connect_failure(&e))?;
+        let exporter = export_pairing_secret(&conn)?;
+        let pair_proof = Some(build_pair_proof(
+            &info.token,
+            &identity.public_key(),
+            &exporter,
+        ));
+        match finish_session(
+            endpoint.clone(),
+            conn,
+            client_name,
+            pair_proof,
+            video_caps.clone(),
+            version,
+        )
         .await
-        .map_err(|e| describe_connect_failure(&e))?;
-
-    let exporter = export_pairing_secret(&conn)?;
-    let pair_proof = Some(build_pair_proof(
-        &info.token,
-        &identity.public_key(),
-        &exporter,
-    ));
-
-    finish_session(endpoint, conn, client_name, pair_proof, video_caps).await
+        {
+            Err(e) if version != MIN_PROTO_VERSION && is_version_refusal(&*e) => last_err = Some(e),
+            other => return other,
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "could not agree on a protocol version".into()))
 }
 
 /// Reconnect to a previously paired host (no QR token required). `video_caps`
@@ -155,15 +186,42 @@ pub async fn connect_known(
     video_caps: VideoCaps,
 ) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
     let identity = load_client_identity(Some(identity_path))?;
-    let mut endpoint = quinn::Endpoint::client("[::]:0".parse()?)?;
+    let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr))?;
     endpoint.set_default_client_config(client_config(&identity, host_pubkey)?);
 
-    let conn = endpoint
-        .connect(addr, "localhost")?
+    let mut last_err = None;
+    for version in [PROTO_VERSION, MIN_PROTO_VERSION] {
+        let conn = endpoint
+            .connect(addr, "localhost")?
+            .await
+            .map_err(|e| describe_connect_failure(&e))?;
+        match finish_session(
+            endpoint.clone(),
+            conn,
+            client_name,
+            None,
+            video_caps.clone(),
+            version,
+        )
         .await
-        .map_err(|e| describe_connect_failure(&e))?;
+        {
+            Err(e) if version != MIN_PROTO_VERSION && is_version_refusal(&*e) => last_err = Some(e),
+            other => return other,
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "could not agree on a protocol version".into()))
+}
 
-    finish_session(endpoint, conn, client_name, None, video_caps).await
+/// Bind the client socket in the destination's address family. A `[::]`
+/// socket reaches IPv4 hosts only through dual-stack mapping, which fails
+/// outright where IPv6 is disabled (some routers' guest setups, hardened
+/// Windows installs, containers).
+fn client_bind_addr(dest: SocketAddr) -> SocketAddr {
+    if dest.is_ipv4() {
+        SocketAddr::from(([0, 0, 0, 0], 0))
+    } else {
+        SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0))
+    }
 }
 
 fn load_client_identity(
@@ -189,10 +247,18 @@ async fn finish_session(
     client_name: &str,
     pair_proof: Option<[u8; 32]>,
     video_caps: VideoCaps,
+    proto_version: u8,
 ) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
     tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
-        finish_session_inner(endpoint, conn, client_name, pair_proof, video_caps),
+        finish_session_inner(
+            endpoint,
+            conn,
+            client_name,
+            pair_proof,
+            video_caps,
+            proto_version,
+        ),
     )
     .await
     .map_err(|_| {
@@ -208,12 +274,13 @@ async fn finish_session_inner(
     client_name: &str,
     pair_proof: Option<[u8; 32]>,
     video_caps: VideoCaps,
+    proto_version: u8,
 ) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
     let (mut send, mut recv) = conn.open_bi().await?;
     write_msg(
         &mut send,
         &ClientMsg::Hello {
-            proto_version: PROTO_VERSION,
+            proto_version,
             client_name: client_name.into(),
             pair_proof,
         },
@@ -221,13 +288,18 @@ async fn finish_session_inner(
     .await?;
 
     let mut buf = Vec::new();
-    match read_msg::<HostMsg>(&mut recv, &mut buf).await? {
-        HostMsg::PairAck => {}
+    let (proto_version, can_control) = match read_msg::<HostMsg>(&mut recv, &mut buf).await? {
+        // A v6 host, or a v6 Hello: no view-only concept, full control.
+        HostMsg::PairAck => (proto_version.min(MIN_PROTO_VERSION), true),
+        HostMsg::PairAccepted {
+            proto_version: agreed,
+            can_control,
+        } => (agreed.min(proto_version), can_control),
         HostMsg::PairReject { reason } => {
             return Err(format!("pair rejected: {reason}").into());
         }
         other => return Err(format!("unexpected host reply: {other:?}").into()),
-    }
+    };
 
     write_msg(
         &mut send,
@@ -287,6 +359,8 @@ async fn finish_session_inner(
         input_mode,
         audio,
         input: Some(input),
+        proto_version,
+        can_control,
     })
 }
 

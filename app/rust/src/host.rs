@@ -45,6 +45,7 @@ pub struct HostClientInfo {
     pub name: String,
     pub addr: String,
     pub pubkey: Vec<u8>,
+    pub can_control: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -283,6 +284,7 @@ pub fn snapshot() -> HostSnapshot {
         .clients()
         .into_iter()
         .map(|c| HostClientInfo {
+            can_control: c.can_control(),
             name: c.name,
             addr: c.addr.to_string(),
             pubkey: c.pubkey.to_vec(),
@@ -293,6 +295,7 @@ pub fn snapshot() -> HostSnapshot {
         .viewers()
         .into_iter()
         .map(|c| HostClientInfo {
+            can_control: c.can_control(),
             name: c.name,
             addr: c.addr.to_string(),
             pubkey: c.pubkey.to_vec(),
@@ -342,6 +345,11 @@ pub fn set_accepts_connections(on: bool) -> Result<(), String> {
 pub fn disconnect_client(addr: &str) -> Result<bool, String> {
     let addr: SocketAddr = addr.parse().map_err(|e| format!("invalid address: {e}"))?;
     with_controls(|c| c.disconnect(addr))
+}
+
+pub fn set_client_control(addr: &str, allow: bool) -> Result<bool, String> {
+    let addr: SocketAddr = addr.parse().map_err(|e| format!("invalid address: {e}"))?;
+    with_controls(|c| c.set_can_control(addr, allow))
 }
 
 pub fn forget_client(addr: &str) -> Result<bool, String> {

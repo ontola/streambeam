@@ -1022,11 +1022,22 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
         (c) => DeviceTile(
           icon: Icons.smartphone,
           title: c.name,
-          subtitle: c.addr,
+          subtitle: c.canControl ? c.addr : '${c.addr} · view only',
           active: true,
           trailing: Wrap(
             spacing: 4,
             children: [
+              TextButton(
+                onPressed: () {
+                  try {
+                    hostSetClientControl(addr: c.addr, allow: !c.canControl);
+                    _refresh();
+                  } catch (e) {
+                    _setStatus(e.toString(), error: true);
+                  }
+                },
+                child: Text(c.canControl ? 'View only' : 'Allow control'),
+              ),
               TextButton(
                 onPressed: () {
                   try {

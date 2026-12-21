@@ -807,6 +807,7 @@ async fn desktop_stream_loop(
     // `playback_frames_rendered()` work identically to the Android path
     // (the player UI polls them regardless of platform).
     crate::playback::reset();
+    crate::playback::set_can_control(session.can_control);
     crate::playback::set_displays(session.displays.clone(), session.selected_display_id);
     crate::playback::set_session(
         session.width,
@@ -1184,6 +1185,8 @@ pub struct HostClientInfo {
     pub name: String,
     pub addr: String,
     pub host_pubkey: Vec<u8>,
+    /// `false` when this device is view-only on this host.
+    pub can_control: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1304,6 +1307,7 @@ pub fn host_snapshot() -> HostSnapshot {
                     name: c.name,
                     addr: c.addr,
                     host_pubkey: c.pubkey,
+                    can_control: c.can_control,
                 })
                 .collect(),
             viewers: s
@@ -1313,6 +1317,7 @@ pub fn host_snapshot() -> HostSnapshot {
                     name: c.name,
                     addr: c.addr,
                     host_pubkey: c.pubkey,
+                    can_control: c.can_control,
                 })
                 .collect(),
             pending_approval: s.pending_approval.map(|p| HostPairRequest {
@@ -1372,6 +1377,25 @@ pub fn host_disconnect_client(addr: String) -> Result<bool, String> {
         let _ = addr;
         Err("hosting is not supported on this platform".into())
     }
+}
+
+/// Make a connected device view-only (`allow = false`) or give it control
+/// back. Persists with the pairing and applies to the live session at once.
+#[flutter_rust_bridge::frb(sync)]
+pub fn host_set_client_control(addr: String, allow: bool) -> Result<bool, String> {
+    #[cfg(any(target_os = "windows", target_os = "android", target_os = "macos"))]
+    return crate::host::set_client_control(&addr, allow);
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
+    {
+        let _ = (addr, allow);
+        Err("hosting is not supported on this platform".into())
+    }
+}
+
+/// `false` when the host this device is watching made it view-only.
+#[flutter_rust_bridge::frb(sync)]
+pub fn session_can_control() -> bool {
+    crate::playback::can_control()
 }
 
 #[flutter_rust_bridge::frb(sync)]

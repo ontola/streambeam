@@ -23,6 +23,8 @@ static REMOTE_CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
 const NO_DISPLAY: u32 = u32::MAX;
 static REQUESTED_DISPLAY: AtomicU32 = AtomicU32::new(NO_DISPLAY);
 static HOST_ACCEPTS_TOUCH: AtomicU32 = AtomicU32::new(0);
+/// 1 while the host lets this device control it, 0 when it made us view-only.
+static CAN_CONTROL: AtomicU32 = AtomicU32::new(1);
 static REMOTE_STOP_REQUESTED: AtomicU32 = AtomicU32::new(0);
 /// Pending `RequestPower` from the UI: 0 = none, 1 = sleep, 2 = hibernate.
 /// Polled by the platform stream loops, which own the control send stream.
@@ -124,6 +126,15 @@ pub fn set_host_accepts_touch(accepts: bool) {
     HOST_ACCEPTS_TOUCH.store(u32::from(accepts), Ordering::Relaxed);
 }
 
+pub fn set_can_control(allowed: bool) {
+    CAN_CONTROL.store(u32::from(allowed), Ordering::Relaxed);
+}
+
+/// `false` when the host owner made this device view-only.
+pub fn can_control() -> bool {
+    CAN_CONTROL.load(Ordering::Relaxed) != 0
+}
+
 pub fn host_accepts_touch() -> bool {
     HOST_ACCEPTS_TOUCH.load(Ordering::Relaxed) != 0
 }
@@ -157,6 +168,7 @@ pub async fn receive_control(mut recv: quinn::RecvStream, conn: quinn::Connectio
     while let Ok(message) = streambeam_net::read_msg::<HostMsg>(&mut recv, &mut buf).await {
         match message {
             HostMsg::ClipboardText { text } => receive_remote_clipboard(text),
+            HostMsg::ControlChanged { can_control } => set_can_control(can_control),
             HostMsg::WakeInfo { mac, broadcast } => {
                 // Cache Wake-on-LAN facts on the saved host so the app can
                 // wake this machine later while it's unreachable. The saved

@@ -9,11 +9,11 @@ use streambeam_net::{
     Advertiser, HelloVerdict, Identity, PairingStore, advertise_ips, export_pairing_secret,
     peer_pubkey, read_msg, server_config, write_msg,
 };
-use streambeam_proto::PROTO_VERSION;
 use streambeam_proto::control::{AudioParams, ClientMsg, HostInputMode, HostMsg};
 use streambeam_proto::fec::{encode_audio_packet, encode_video_frame};
 use streambeam_proto::input::InputEvent;
 use streambeam_proto::pair::PairInfo;
+use streambeam_proto::{MIN_PROTO_VERSION, PAIR_PAYLOAD_VERSION, PROTO_VERSION, negotiate};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::oneshot;
 
@@ -167,6 +167,15 @@ pub struct ClientEntry {
     pub addr: SocketAddr,
     pub pubkey: [u8; 32],
     disconnect: tokio::sync::watch::Sender<bool>,
+    /// Whether this device may control the host right now (view-only when
+    /// `false`); flipped live by [`HostControls::set_can_control`].
+    control: tokio::sync::watch::Sender<bool>,
+}
+
+impl ClientEntry {
+    pub fn can_control(&self) -> bool {
+        *self.control.borrow()
+    }
 }
 
 impl Default for HostControls {
@@ -286,6 +295,30 @@ impl HostControls {
                 if let Err(e) = store.save_to(path) {
                     log!("failed to persist forgotten client: {e}");
                 }
+            }
+        }
+        true
+    }
+
+    /// Make a paired device view-only (`allow = false`) or give it control
+    /// back, persistently and for its live session. Returns `false` when no
+    /// connected client has that address.
+    pub fn set_can_control(&self, addr: SocketAddr, allow: bool) -> bool {
+        let pubkey = {
+            let clients = self.clients.lock().unwrap();
+            let Some(entry) = clients.iter().find(|c| c.addr == addr) else {
+                return false;
+            };
+            entry.control.send_replace(allow);
+            entry.pubkey
+        };
+        if let Some((store, path)) = &*self.pairing.lock().unwrap() {
+            let mut store = store.lock().unwrap();
+            store.set_can_control(&pubkey, allow);
+            if let Some(path) = path
+                && let Err(e) = store.save_to(path)
+            {
+                log!("failed to persist control permission: {e}");
             }
         }
         true
@@ -730,7 +763,7 @@ impl PairingPublisher {
         let token = self.store.lock().unwrap().mint_token(self.ttl_secs);
         let expires_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + self.ttl_secs;
         let info = PairInfo {
-            version: PROTO_VERSION,
+            version: PAIR_PAYLOAD_VERSION,
             host_name: self.host_name.clone(),
             host_pubkey: self.host_pubkey,
             addrs: self.addrs.clone(),
@@ -834,17 +867,20 @@ async fn handle_client(
         return Err("first message must be Hello".into());
     };
 
-    if proto_version != PROTO_VERSION {
+    let Some(negotiated) = negotiate(proto_version) else {
         write_msg(
             &mut send,
             &HostMsg::PairReject {
-                reason: format!("unsupported proto version {proto_version}"),
+                reason: format!(
+                    "unsupported proto version {proto_version}: this host speaks \
+                     {MIN_PROTO_VERSION} to {PROTO_VERSION}; update the app"
+                ),
             },
         )
         .await?;
         finish_rejection(&mut send).await;
         return Ok(());
-    }
+    };
 
     let client_pk = peer_pubkey(&conn)?;
     let exporter = export_pairing_secret(&conn)?;
@@ -862,7 +898,6 @@ async fn handle_client(
     match verdict {
         HelloVerdict::AcceptedKnown => {
             log!("known client: {client_name}");
-            write_msg(&mut send, &HostMsg::PairAck).await?;
         }
         HelloVerdict::Rejected(reason) => {
             log!("pair rejected for {client_name}: {reason}");
@@ -970,7 +1005,6 @@ async fn handle_client(
                     .enroll_approved(client_pk, &client_name);
             }
             log!("paired new client: {client_name}");
-            write_msg(&mut send, &HostMsg::PairAck).await?;
             if let Some(path) = &paired_store {
                 store
                     .lock()
@@ -981,13 +1015,33 @@ async fn handle_client(
         }
     }
 
+    let can_control = store.lock().unwrap().can_control(&client_pk);
+    if negotiated >= 7 {
+        write_msg(
+            &mut send,
+            &HostMsg::PairAccepted {
+                proto_version: negotiated,
+                can_control,
+            },
+        )
+        .await?;
+    } else {
+        write_msg(&mut send, &HostMsg::PairAck).await?;
+    }
+    if !can_control {
+        log!("{client_name} is view-only: its input will be ignored");
+    }
+
     // Accepted — track it in the shared list until this handler returns.
     let (disconnect_tx, mut disconnect_rx) = tokio::sync::watch::channel(false);
+    let (control_tx, mut control_rx) = tokio::sync::watch::channel(can_control);
+    let input_control = control_tx.subscribe();
     controls.add_client(ClientEntry {
         name: client_name.clone(),
         addr: conn.remote_address(),
         pubkey: client_pk,
         disconnect: disconnect_tx,
+        control: control_tx,
     });
     let _client_guard = ClientGuard {
         controls: controls.clone(),
@@ -1003,8 +1057,13 @@ async fn handle_client(
             match input_conn.accept_uni().await {
                 Ok(recv) => {
                     log!("input stream opened");
-                    if let Err(e) =
-                        handle_input_stream(recv, input_controls.clone(), &input_lease).await
+                    if let Err(e) = handle_input_stream(
+                        recv,
+                        input_controls.clone(),
+                        &input_lease,
+                        input_control.clone(),
+                    )
+                    .await
                     {
                         log!("input stream ended: {e}");
                     }
@@ -1049,6 +1108,17 @@ async fn handle_client(
                 if streaming {
                     let text = clipboard_rx.borrow_and_update().1.clone();
                     write_msg(&mut send, &HostMsg::ClipboardText { text }).await?;
+                }
+                None
+            }
+            changed = control_rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let allow = *control_rx.borrow_and_update();
+                log!("{client_name} control permission now {allow}");
+                if negotiated >= 7 {
+                    write_msg(&mut send, &HostMsg::ControlChanged { can_control: allow }).await?;
                 }
                 None
             }
@@ -1349,6 +1419,9 @@ async fn handle_client(
                 }
                 log!("client requested bitrate {kbps} kbps");
             }
+            ClientMsg::RequestPower { .. } if !*control_rx.borrow() => {
+                log!("ignored power request from view-only {client_name}");
+            }
             ClientMsg::RequestPower { action } => {
                 log!("power request from {client_name}: {action:?}");
                 // Ack first: the QUIC connection dies the instant the box
@@ -1376,12 +1449,24 @@ async fn handle_input_stream(
     mut recv: quinn::RecvStream,
     controls: Arc<HostControls>,
     input_lease: &crate::input_session::Lease<fn(InputEvent)>,
+    control: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Called only after Hello authorization; the connection task owns cleanup.
     let mut buf = Vec::new();
+    let mut was_allowed = true;
     let result = async {
         loop {
             let event: InputEvent = read_msg(&mut recv, &mut buf).await?;
+            if !*control.borrow() {
+                // View-only: drop everything, and let go of anything this
+                // device was holding when control was taken away.
+                if was_allowed {
+                    input_lease.release();
+                    was_allowed = false;
+                }
+                continue;
+            }
+            was_allowed = true;
             match event {
                 InputEvent::ClipboardText { text } => controls.receive_remote_clipboard(text),
                 other => input_lease.apply(other),
@@ -1917,6 +2002,7 @@ mod clipboard_tests {
             addr,
             pubkey: [7; 32],
             disconnect,
+            control: tokio::sync::watch::channel(true).0,
         });
 
         assert!(controls.disconnect(addr));

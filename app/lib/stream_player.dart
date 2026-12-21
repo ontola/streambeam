@@ -2601,6 +2601,19 @@ class _StreamMenu extends StatelessWidget {
                         ),
                       ],
                       Divider(height: metrics.sectionGap),
+                      if (!readSessionCanControl())
+                        ListTile(
+                          leading: const Icon(Icons.visibility),
+                          title: const Text('View only'),
+                          subtitle: Text(
+                            'The host has turned off control for this device. '
+                            'You can watch, but taps, keys and clipboard are '
+                            'ignored.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          dense: compact,
+                          contentPadding: tilePadding,
+                        ),
                       SwitchListTile(
                         value: soundEnabled,
                         onChanged: onSoundEnabledChanged,
@@ -3025,6 +3038,15 @@ class _MenuMetrics {
   double get top => math.max(insets.top, compact ? 6 : 12);
 
   double get bottom => math.max(insets.bottom, compact ? 8 : 16);
+}
+
+/// Whether the host lets this device control it (`true` if unknown).
+bool readSessionCanControl() {
+  try {
+    return sessionCanControl();
+  } catch (_) {
+    return true;
+  }
 }
 
 /// The persisted clipboard-sync choice; `false` if it can't be read.
