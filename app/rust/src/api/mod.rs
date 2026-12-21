@@ -1392,6 +1392,26 @@ pub fn host_set_client_control(addr: String, allow: bool) -> Result<bool, String
     }
 }
 
+/// A rumble level the host's game asked for on one of our forwarded pads.
+#[derive(Debug, Clone)]
+pub struct RumbleCommand {
+    pub pad: u8,
+    /// Low-frequency (left, heavy) motor, 0..=65535.
+    pub low: u16,
+    /// High-frequency (right, light) motor, 0..=65535.
+    pub high: u16,
+}
+
+/// Drain pending rumble levels (newest per pad). Polled by the gamepad
+/// forwarder while it is active.
+#[flutter_rust_bridge::frb(sync)]
+pub fn take_rumble() -> Vec<RumbleCommand> {
+    crate::playback::take_rumble()
+        .into_iter()
+        .map(|(pad, low, high)| RumbleCommand { pad, low, high })
+        .collect()
+}
+
 /// `false` when the host this device is watching made it view-only.
 #[flutter_rust_bridge::frb(sync)]
 pub fn session_can_control() -> bool {

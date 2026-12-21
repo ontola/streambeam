@@ -1093,6 +1093,7 @@ async fn handle_client(
     // ~16x/sec — the "fps very inconsistent" / "data rate collapses" reports.
     let mut last_invalidate = std::time::Instant::now();
     let mut clipboard_rx = controls.clipboard_to_client.subscribe();
+    let mut rumble_rx = crate::gamepad_inject::subscribe_rumble();
 
     loop {
         let msg: Option<ClientMsg> = tokio::select! {
@@ -1108,6 +1109,21 @@ async fn handle_client(
                 if streaming {
                     let text = clipboard_rx.borrow_and_update().1.clone();
                     write_msg(&mut send, &HostMsg::ClipboardText { text }).await?;
+                }
+                None
+            }
+            rumble = rumble_rx.recv() => {
+                match rumble {
+                    // Only the device actually playing feels the rumble.
+                    Ok((pad, low, high))
+                        if streaming
+                            && *control_rx.borrow()
+                            && controls.is_active_stream(conn.remote_address()) =>
+                    {
+                        write_msg(&mut send, &HostMsg::Rumble { pad, low, high }).await?;
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
                 }
                 None
             }

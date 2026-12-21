@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1458269179;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1156433789;
 
 // Section: executor
 
@@ -1918,6 +1918,35 @@ fn wire__crate__api__take_remote_clipboard_impl(
         },
     )
 }
+fn wire__crate__api__take_rumble_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "take_rumble",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Result::<_, ()>::Ok(crate::api::take_rumble())?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__wake_saved_host_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2180,6 +2209,18 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<crate::api::RumbleCommand> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::RumbleCommand>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2260,6 +2301,20 @@ impl SseDecode for crate::api::PlaybackDisplay {
             width: var_width,
             height: var_height,
             primary: var_primary,
+        };
+    }
+}
+
+impl SseDecode for crate::api::RumbleCommand {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_pad = <u8>::sse_decode(deserializer);
+        let mut var_low = <u16>::sse_decode(deserializer);
+        let mut var_high = <u16>::sse_decode(deserializer);
+        return crate::api::RumbleCommand {
+            pad: var_pad,
+            low: var_low,
+            high: var_high,
         };
     }
 }
@@ -2417,7 +2472,8 @@ fn pde_ffi_dispatcher_sync_impl(
         54 => wire__crate__api__stop_playback_impl(ptr, rust_vec_len, data_len),
         55 => wire__crate__api__streambeam_version_impl(ptr, rust_vec_len, data_len),
         56 => wire__crate__api__take_remote_clipboard_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__wake_saved_host_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__take_rumble_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__wake_saved_host_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2580,6 +2636,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::PlaybackDisplay>
     for crate::api::PlaybackDisplay
 {
     fn into_into_dart(self) -> crate::api::PlaybackDisplay {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::RumbleCommand {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.pad.into_into_dart().into_dart(),
+            self.low.into_into_dart().into_dart(),
+            self.high.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::RumbleCommand {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::RumbleCommand> for crate::api::RumbleCommand {
+    fn into_into_dart(self) -> crate::api::RumbleCommand {
         self
     }
 }
@@ -2791,6 +2864,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<crate::api::RumbleCommand> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::RumbleCommand>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2852,6 +2935,15 @@ impl SseEncode for crate::api::PlaybackDisplay {
         <u16>::sse_encode(self.width, serializer);
         <u16>::sse_encode(self.height, serializer);
         <bool>::sse_encode(self.primary, serializer);
+    }
+}
+
+impl SseEncode for crate::api::RumbleCommand {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u8>::sse_encode(self.pad, serializer);
+        <u16>::sse_encode(self.low, serializer);
+        <u16>::sse_encode(self.high, serializer);
     }
 }
 

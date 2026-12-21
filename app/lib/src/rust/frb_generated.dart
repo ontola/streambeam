@@ -72,7 +72,7 @@ class StreambeamFfi
   String get codegenVersion => '2.11.1';
 
   @override
-  int get rustContentHash => -1458269179;
+  int get rustContentHash => 1156433789;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -263,6 +263,8 @@ abstract class StreambeamFfiApi extends BaseApi {
   String crateApiStreambeamVersion();
 
   String? crateApiTakeRemoteClipboard();
+
+  List<RumbleCommand> crateApiTakeRumble();
 
   bool crateApiWakeSavedHost();
 }
@@ -1877,12 +1879,34 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       const TaskConstMeta(debugName: "take_remote_clipboard", argNames: []);
 
   @override
-  bool crateApiWakeSavedHost() {
+  List<RumbleCommand> crateApiTakeRumble() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_rumble_command,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTakeRumbleConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTakeRumbleConstMeta =>
+      const TaskConstMeta(debugName: "take_rumble", argNames: []);
+
+  @override
+  bool crateApiWakeSavedHost() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -2087,6 +2111,12 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   }
 
   @protected
+  List<RumbleCommand> dco_decode_list_rumble_command(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_rumble_command).toList();
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
@@ -2139,6 +2169,19 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       width: dco_decode_u_16(arr[2]),
       height: dco_decode_u_16(arr[3]),
       primary: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  RumbleCommand dco_decode_rumble_command(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RumbleCommand(
+      pad: dco_decode_u_8(arr[0]),
+      low: dco_decode_u_16(arr[1]),
+      high: dco_decode_u_16(arr[2]),
     );
   }
 
@@ -2455,6 +2498,20 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   }
 
   @protected
+  List<RumbleCommand> sse_decode_list_rumble_command(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RumbleCommand>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_rumble_command(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2540,6 +2597,15 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       height: var_height,
       primary: var_primary,
     );
+  }
+
+  @protected
+  RumbleCommand sse_decode_rumble_command(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_pad = sse_decode_u_8(deserializer);
+    var var_low = sse_decode_u_16(deserializer);
+    var var_high = sse_decode_u_16(deserializer);
+    return RumbleCommand(pad: var_pad, low: var_low, high: var_high);
   }
 
   @protected
@@ -2850,6 +2916,18 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   }
 
   @protected
+  void sse_encode_list_rumble_command(
+    List<RumbleCommand> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_rumble_command(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2921,6 +2999,14 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     sse_encode_u_16(self.width, serializer);
     sse_encode_u_16(self.height, serializer);
     sse_encode_bool(self.primary, serializer);
+  }
+
+  @protected
+  void sse_encode_rumble_command(RumbleCommand self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_8(self.pad, serializer);
+    sse_encode_u_16(self.low, serializer);
+    sse_encode_u_16(self.high, serializer);
   }
 
   @protected
