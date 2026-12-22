@@ -72,7 +72,7 @@ class StreambeamFfi
   String get codegenVersion => '2.11.1';
 
   @override
-  int get rustContentHash => 1156433789;
+  int get rustContentHash => 104459409;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -114,6 +114,8 @@ abstract class StreambeamFfiApi extends BaseApi {
   });
 
   void crateApiHostSetDiscoverable({required bool on_});
+
+  void crateApiHostSetInternetAccess({required bool on_});
 
   HostSnapshot crateApiHostSnapshot();
 
@@ -617,12 +619,38 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       );
 
   @override
+  void crateApiHostSetInternetAccess({required bool on_}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_bool(on_, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHostSetInternetAccessConstMeta,
+        argValues: [on_],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHostSetInternetAccessConstMeta =>
+      const TaskConstMeta(
+        debugName: "host_set_internet_access",
+        argNames: ["on_"],
+      );
+
+  @override
   HostSnapshot crateApiHostSnapshot() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_host_snapshot,
@@ -644,7 +672,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_String,
@@ -672,7 +700,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -696,7 +724,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_box_autoadd_saved_host_info,
@@ -738,7 +766,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -798,7 +826,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 20,
             port: port_,
           );
         },
@@ -857,7 +885,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 20,
+              funcId: 21,
               port: port_,
             );
           },
@@ -924,7 +952,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 21,
+              funcId: 22,
               port: port_,
             );
           },
@@ -973,7 +1001,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_playback_diagnostics,
@@ -995,7 +1023,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_playback_display,
@@ -1017,7 +1045,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_u_64,
@@ -1039,7 +1067,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -1078,7 +1106,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1112,7 +1140,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(hibernate, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1140,7 +1168,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1167,7 +1195,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -1189,7 +1217,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_String,
@@ -1212,7 +1240,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(enable, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1237,7 +1265,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 33)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -1260,7 +1288,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_32(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 33)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1285,7 +1313,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
@@ -1308,7 +1336,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(text, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1332,7 +1360,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_8(pad, serializer);
           sse_encode_bool(connected, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1373,7 +1401,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           sse_encode_i_16(ly, serializer);
           sse_encode_i_16(rx, serializer);
           sse_encode_i_16(ry, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1399,7 +1427,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_16(vk, serializer);
           sse_encode_bool(down, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1430,7 +1458,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           sse_encode_u_16(y, serializer);
           sse_encode_u_16(refW, serializer);
           sse_encode_u_16(refH, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1456,7 +1484,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_8(button, serializer);
           sse_encode_bool(down, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1481,7 +1509,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_8(button, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1505,7 +1533,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_i_16(dx, serializer);
           sse_encode_i_16(dy, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1529,7 +1557,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_i_16(dx, serializer);
           sse_encode_i_16(dy, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1553,7 +1581,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1586,7 +1614,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           sse_encode_list_prim_u_16_loose(ys, serializer);
           sse_encode_u_16(refW, serializer);
           sse_encode_u_16(refH, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1610,7 +1638,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -1636,7 +1664,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 48,
             port: port_,
           );
         },
@@ -1661,7 +1689,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(muted, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1684,7 +1712,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(on_, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1710,7 +1738,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1739,7 +1767,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 52,
             port: port_,
           );
         },
@@ -1772,7 +1800,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
           sse_encode_opt_String(listen, serializer);
           sse_encode_u_32(fps, serializer);
           sse_encode_u_32(maxEncodeDim, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1796,7 +1824,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1818,7 +1846,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1840,7 +1868,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -1862,7 +1890,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_String,
@@ -1884,7 +1912,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_rumble_command,
@@ -1906,7 +1934,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 59)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -2003,13 +2031,14 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   HostClientInfo dco_decode_host_client_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return HostClientInfo(
       name: dco_decode_String(arr[0]),
       addr: dco_decode_String(arr[1]),
       hostPubkey: dco_decode_list_prim_u_8_strict(arr[2]),
       canControl: dco_decode_bool(arr[3]),
+      viaInternet: dco_decode_bool(arr[4]),
     );
   }
 
@@ -2017,14 +2046,15 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   HostPairRequest dco_decode_host_pair_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return HostPairRequest(
       id: dco_decode_u_64(arr[0]),
       clientName: dco_decode_String(arr[1]),
       clientAddr: dco_decode_String(arr[2]),
       proofVerified: dco_decode_bool(arr[3]),
       fingerprint: dco_decode_String(arr[4]),
+      viaInternet: dco_decode_bool(arr[5]),
     );
   }
 
@@ -2032,8 +2062,8 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   HostSnapshot dco_decode_host_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return HostSnapshot(
       running: dco_decode_bool(arr[0]),
       hostName: dco_decode_String(arr[1]),
@@ -2044,9 +2074,11 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       error: dco_decode_opt_String(arr[6]),
       discoverable: dco_decode_bool(arr[7]),
       acceptsConnections: dco_decode_bool(arr[8]),
-      clients: dco_decode_list_host_client_info(arr[9]),
-      viewers: dco_decode_list_host_client_info(arr[10]),
-      pendingApproval: dco_decode_opt_box_autoadd_host_pair_request(arr[11]),
+      internetAccess: dco_decode_bool(arr[9]),
+      internetStatus: dco_decode_String(arr[10]),
+      clients: dco_decode_list_host_client_info(arr[11]),
+      viewers: dco_decode_list_host_client_info(arr[12]),
+      pendingApproval: dco_decode_opt_box_autoadd_host_pair_request(arr[13]),
     );
   }
 
@@ -2144,8 +2176,8 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   PlaybackDiagnostics dco_decode_playback_diagnostics(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return PlaybackDiagnostics(
       width: dco_decode_u_16(arr[0]),
       height: dco_decode_u_16(arr[1]),
@@ -2154,6 +2186,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       bytesReceived: dco_decode_u_64(arr[4]),
       framesRendered: dco_decode_u_64(arr[5]),
       networkRttUs: dco_decode_u_64(arr[6]),
+      route: dco_decode_String(arr[7]),
     );
   }
 
@@ -2189,13 +2222,14 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
   SavedHostInfo dco_decode_saved_host_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return SavedHostInfo(
       name: dco_decode_String(arr[0]),
       port: dco_decode_u_16(arr[1]),
       addrs: dco_decode_list_String(arr[2]),
       hostPubkey: dco_decode_list_prim_u_8_strict(arr[3]),
+      hasRelay: dco_decode_bool(arr[4]),
     );
   }
 
@@ -2345,11 +2379,13 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     var var_addr = sse_decode_String(deserializer);
     var var_hostPubkey = sse_decode_list_prim_u_8_strict(deserializer);
     var var_canControl = sse_decode_bool(deserializer);
+    var var_viaInternet = sse_decode_bool(deserializer);
     return HostClientInfo(
       name: var_name,
       addr: var_addr,
       hostPubkey: var_hostPubkey,
       canControl: var_canControl,
+      viaInternet: var_viaInternet,
     );
   }
 
@@ -2361,12 +2397,14 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     var var_clientAddr = sse_decode_String(deserializer);
     var var_proofVerified = sse_decode_bool(deserializer);
     var var_fingerprint = sse_decode_String(deserializer);
+    var var_viaInternet = sse_decode_bool(deserializer);
     return HostPairRequest(
       id: var_id,
       clientName: var_clientName,
       clientAddr: var_clientAddr,
       proofVerified: var_proofVerified,
       fingerprint: var_fingerprint,
+      viaInternet: var_viaInternet,
     );
   }
 
@@ -2382,6 +2420,8 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     var var_error = sse_decode_opt_String(deserializer);
     var var_discoverable = sse_decode_bool(deserializer);
     var var_acceptsConnections = sse_decode_bool(deserializer);
+    var var_internetAccess = sse_decode_bool(deserializer);
+    var var_internetStatus = sse_decode_String(deserializer);
     var var_clients = sse_decode_list_host_client_info(deserializer);
     var var_viewers = sse_decode_list_host_client_info(deserializer);
     var var_pendingApproval = sse_decode_opt_box_autoadd_host_pair_request(
@@ -2397,6 +2437,8 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       error: var_error,
       discoverable: var_discoverable,
       acceptsConnections: var_acceptsConnections,
+      internetAccess: var_internetAccess,
+      internetStatus: var_internetStatus,
       clients: var_clients,
       viewers: var_viewers,
       pendingApproval: var_pendingApproval,
@@ -2571,6 +2613,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     var var_bytesReceived = sse_decode_u_64(deserializer);
     var var_framesRendered = sse_decode_u_64(deserializer);
     var var_networkRttUs = sse_decode_u_64(deserializer);
+    var var_route = sse_decode_String(deserializer);
     return PlaybackDiagnostics(
       width: var_width,
       height: var_height,
@@ -2579,6 +2622,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
       bytesReceived: var_bytesReceived,
       framesRendered: var_framesRendered,
       networkRttUs: var_networkRttUs,
+      route: var_route,
     );
   }
 
@@ -2615,11 +2659,13 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     var var_port = sse_decode_u_16(deserializer);
     var var_addrs = sse_decode_list_String(deserializer);
     var var_hostPubkey = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_hasRelay = sse_decode_bool(deserializer);
     return SavedHostInfo(
       name: var_name,
       port: var_port,
       addrs: var_addrs,
       hostPubkey: var_hostPubkey,
+      hasRelay: var_hasRelay,
     );
   }
 
@@ -2779,6 +2825,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     sse_encode_String(self.addr, serializer);
     sse_encode_list_prim_u_8_strict(self.hostPubkey, serializer);
     sse_encode_bool(self.canControl, serializer);
+    sse_encode_bool(self.viaInternet, serializer);
   }
 
   @protected
@@ -2792,6 +2839,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     sse_encode_String(self.clientAddr, serializer);
     sse_encode_bool(self.proofVerified, serializer);
     sse_encode_String(self.fingerprint, serializer);
+    sse_encode_bool(self.viaInternet, serializer);
   }
 
   @protected
@@ -2806,6 +2854,8 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     sse_encode_opt_String(self.error, serializer);
     sse_encode_bool(self.discoverable, serializer);
     sse_encode_bool(self.acceptsConnections, serializer);
+    sse_encode_bool(self.internetAccess, serializer);
+    sse_encode_String(self.internetStatus, serializer);
     sse_encode_list_host_client_info(self.clients, serializer);
     sse_encode_list_host_client_info(self.viewers, serializer);
     sse_encode_opt_box_autoadd_host_pair_request(
@@ -2986,6 +3036,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     sse_encode_u_64(self.bytesReceived, serializer);
     sse_encode_u_64(self.framesRendered, serializer);
     sse_encode_u_64(self.networkRttUs, serializer);
+    sse_encode_String(self.route, serializer);
   }
 
   @protected
@@ -3019,6 +3070,7 @@ class StreambeamFfiApiImpl extends StreambeamFfiApiImplPlatform
     sse_encode_u_16(self.port, serializer);
     sse_encode_list_String(self.addrs, serializer);
     sse_encode_list_prim_u_8_strict(self.hostPubkey, serializer);
+    sse_encode_bool(self.hasRelay, serializer);
   }
 
   @protected

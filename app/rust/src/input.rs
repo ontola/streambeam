@@ -26,7 +26,7 @@ pub fn send(event: InputEvent) {
 /// bursts of relative mouse moves. Shared by the Android and desktop watch
 /// paths — spawn it once per session and abort it when the session ends.
 pub async fn pump(
-    mut send: streambeam_net::quinn::SendStream,
+    mut send: streambeam_net::SendStream,
     mut rx: mpsc::UnboundedReceiver<InputEvent>,
 ) {
     while let Some(first) = rx.recv().await {

@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clap::Parser;
 use stream_ctl::StreamControl;
 use streambeam_net::{
-    HelloDecision, Identity, PairingStore, advertise, advertise_ips, export_pairing_secret,
-    peer_pubkey, read_msg, server_config, write_msg,
+    Connection, HelloDecision, Identity, PairingStore, advertise, advertise_ips,
+    export_pairing_secret, quinn, read_msg, server_config, write_msg,
 };
 use streambeam_proto::PROTO_VERSION;
 use streambeam_proto::control::{AudioParams, ClientMsg, HostInputMode, HostMsg};
@@ -137,6 +137,7 @@ async fn run(opt: Opt) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         addrs,
         token,
         expires_unix,
+        relay: None,
     };
 
     // stdout stays the raw payload (scripts pipe it); the QR/link form is info.
@@ -190,7 +191,7 @@ async fn handle(
     fps: u32,
     input_log: Option<Arc<Mutex<std::fs::File>>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let conn = incoming.await?;
+    let conn: Connection = incoming.await?.into();
     eprintln!("client connected from {}", conn.remote_address());
 
     let (mut send, mut recv) = conn.accept_bi().await?;
@@ -236,7 +237,7 @@ async fn handle(
         HostMsg::PairAck
     };
 
-    let client_pk = peer_pubkey(&conn)?;
+    let client_pk = conn.peer_pubkey()?;
     let exporter = export_pairing_secret(&conn)?;
     let decision =
         store
@@ -363,12 +364,12 @@ async fn handle(
         }
     }
 
-    conn.close(0u32.into(), b"bye");
+    conn.close(0, b"bye");
     Ok(())
 }
 
 async fn stream_video(
-    conn: quinn::Connection,
+    conn: Connection,
     catalog: Arc<media::VideoCatalog>,
     ctl: Arc<StreamControl>,
     frame_interval: Duration,
@@ -419,7 +420,7 @@ async fn stream_video(
 }
 
 async fn stream_audio(
-    conn: quinn::Connection,
+    conn: Connection,
     catalog: Arc<audio_src::OpusCatalog>,
     packet_interval: Duration,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

@@ -2,10 +2,11 @@
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use streambeam_net::{
-    Identity, build_pair_proof, client_config, export_pairing_secret, read_msg, write_msg,
+    Connection, Identity, InternetDialer, RecvStream, SendStream, build_pair_proof, client_config,
+    export_pairing_secret, quinn, read_msg, write_msg,
 };
 use streambeam_proto::control::{
     AudioCaps, AudioParams, ClientMsg, HostInputMode, HostMsg, VideoCaps,
@@ -16,10 +17,10 @@ use streambeam_proto::{MIN_PROTO_VERSION, PROTO_VERSION};
 
 #[derive(Debug)]
 pub struct ClientSession {
-    pub _endpoint: quinn::Endpoint,
-    pub conn: quinn::Connection,
-    pub send: quinn::SendStream,
-    pub recv: Option<quinn::RecvStream>,
+    dialer: Dialer,
+    pub conn: Connection,
+    pub send: SendStream,
+    pub recv: Option<RecvStream>,
     pub width: u16,
     pub height: u16,
     pub fps: u8,
@@ -29,7 +30,7 @@ pub struct ClientSession {
     pub selected_display_id: u32,
     pub input_mode: HostInputMode,
     pub audio: AudioParams,
-    pub input: Option<quinn::SendStream>,
+    pub input: Option<SendStream>,
     /// Version both sides agreed on (the lower of the two).
     pub proto_version: u8,
     /// `false` when the host owner made this device view-only: the host
@@ -133,46 +134,17 @@ pub async fn connect_as_identity(
         );
     }
 
-    let addr = info
-        .addrs
-        .first()
-        .copied()
-        .ok_or("pairing payload has no addresses")?;
-
     let identity = load_client_identity(identity_path)?;
-    let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr))?;
-    endpoint.set_default_client_config(client_config(&identity, info.host_pubkey)?);
-
-    // Speak our newest version first; a host from before negotiation (v6)
-    // refuses that outright, so try once more as v6 on a fresh connection
-    // (the pairing proof is bound to each connection, so it is rebuilt).
-    let mut last_err = None;
-    for version in [PROTO_VERSION, MIN_PROTO_VERSION] {
-        let conn = endpoint
-            .connect(addr, "localhost")?
-            .await
-            .map_err(|e| describe_connect_failure(&e))?;
-        let exporter = export_pairing_secret(&conn)?;
-        let pair_proof = Some(build_pair_proof(
-            &info.token,
-            &identity.public_key(),
-            &exporter,
-        ));
-        match finish_session(
-            endpoint.clone(),
-            conn,
-            client_name,
-            pair_proof,
-            video_caps.clone(),
-            version,
-        )
-        .await
-        {
-            Err(e) if version != MIN_PROTO_VERSION && is_version_refusal(&*e) => last_err = Some(e),
-            other => return other,
-        }
-    }
-    Err(last_err.unwrap_or_else(|| "could not agree on a protocol version".into()))
+    connect_first_route(
+        &identity,
+        info.host_pubkey,
+        info.addrs.first().copied(),
+        info.relay.as_deref(),
+        client_name,
+        Some(&info.token),
+        video_caps,
+    )
+    .await
 }
 
 /// Reconnect to a previously paired host (no QR token required). `video_caps`
@@ -185,31 +157,185 @@ pub async fn connect_known(
     identity_path: &Path,
     video_caps: VideoCaps,
 ) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
-    let identity = load_client_identity(Some(identity_path))?;
-    let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr))?;
-    endpoint.set_default_client_config(client_config(&identity, host_pubkey)?);
+    connect_known_via(
+        host_pubkey,
+        addr,
+        None,
+        client_name,
+        identity_path,
+        video_caps,
+    )
+    .await
+}
 
-    let mut last_err = None;
-    for version in [PROTO_VERSION, MIN_PROTO_VERSION] {
-        let conn = endpoint
-            .connect(addr, "localhost")?
-            .await
-            .map_err(|e| describe_connect_failure(&e))?;
-        match finish_session(
-            endpoint.clone(),
-            conn,
-            client_name,
-            None,
-            video_caps.clone(),
-            version,
-        )
-        .await
-        {
-            Err(e) if version != MIN_PROTO_VERSION && is_version_refusal(&*e) => last_err = Some(e),
-            other => return other,
+/// Like [`connect_known`], falling back to `relay` (from
+/// [`SavedHost::relay`](crate::SavedHost)) when the host isn't on this network.
+pub async fn connect_known_via(
+    host_pubkey: [u8; 32],
+    addr: SocketAddr,
+    relay: Option<&str>,
+    client_name: &str,
+    identity_path: &Path,
+    video_caps: VideoCaps,
+) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
+    let identity = load_client_identity(Some(identity_path))?;
+    connect_first_route(
+        &identity,
+        host_pubkey,
+        Some(addr),
+        relay,
+        client_name,
+        None,
+        video_caps,
+    )
+    .await
+}
+
+/// How long the LAN address gets when there is also an internet route. A host
+/// on this network answers within milliseconds; from elsewhere the address is
+/// simply dead (or belongs to a stranger, whose key won't match).
+const LAN_FIRST_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Dials the host, and can dial it again for a protocol fallback.
+#[derive(Debug, Clone)]
+enum Dialer {
+    Lan {
+        endpoint: quinn::Endpoint,
+        addr: SocketAddr,
+    },
+    Internet {
+        dialer: InternetDialer,
+        host_pubkey: [u8; 32],
+        relay: String,
+    },
+}
+
+impl Dialer {
+    async fn dial(&self) -> Result<Connection, Box<dyn std::error::Error + Send + Sync>> {
+        match self {
+            Self::Lan { endpoint, addr } => Ok(endpoint
+                .connect(*addr, "localhost")?
+                .await
+                .map_err(|e| describe_connect_failure(&e))?
+                .into()),
+            Self::Internet {
+                dialer,
+                host_pubkey,
+                relay,
+            } => dialer.dial(*host_pubkey, relay).await.map_err(|e| {
+                format!(
+                    "Could not reach the other device over the internet ({e}). Check that \
+                     StreamBeam is open there with internet access on, and that the link is recent."
+                )
+                .into()
+            }),
         }
     }
-    Err(last_err.unwrap_or_else(|| "could not agree on a protocol version".into()))
+}
+
+/// Prefer the local network, then the internet. Only *reaching* the host picks
+/// the route: once it answered, a refusal is final and not retried elsewhere.
+async fn connect_first_route(
+    identity: &Identity,
+    host_pubkey: [u8; 32],
+    addr: Option<SocketAddr>,
+    relay: Option<&str>,
+    client_name: &str,
+    token: Option<&[u8; 16]>,
+    video_caps: VideoCaps,
+) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(addr) = addr {
+        let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr))?;
+        endpoint.set_default_client_config(client_config(identity, host_pubkey)?);
+        let lan = Dialer::Lan { endpoint, addr };
+        let conn = if relay.is_some() {
+            tokio::time::timeout(LAN_FIRST_TIMEOUT, lan.dial())
+                .await
+                .unwrap_or_else(|_| Err("not on this network".into()))
+        } else {
+            lan.dial().await
+        };
+        match conn {
+            Ok(conn) => {
+                return negotiate_session(lan, conn, identity, client_name, token, video_caps)
+                    .await;
+            }
+            Err(e) if relay.is_none() => return Err(e),
+            Err(_) => {}
+        }
+    }
+    let relay = relay.ok_or("pairing payload has no addresses")?;
+    let internet = Dialer::Internet {
+        dialer: InternetDialer::bind(identity, relay).await?,
+        host_pubkey,
+        relay: relay.to_owned(),
+    };
+    let result = async {
+        let conn = internet.dial().await?;
+        negotiate_session(
+            internet.clone(),
+            conn,
+            identity,
+            client_name,
+            token,
+            video_caps,
+        )
+        .await
+    }
+    .await;
+    if result.is_err()
+        && let Dialer::Internet { dialer, .. } = &internet
+    {
+        dialer.close_in_background();
+    }
+    result
+}
+
+/// Speak our newest version first; a host from before negotiation (v6)
+/// refuses that outright, so try once more as v6 on a fresh connection
+/// (the pairing proof is bound to each connection, so it is rebuilt).
+async fn negotiate_session(
+    dialer: Dialer,
+    first: Connection,
+    identity: &Identity,
+    client_name: &str,
+    token: Option<&[u8; 16]>,
+    video_caps: VideoCaps,
+) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
+    let proof = |conn: &Connection| -> Result<Option<[u8; 32]>, streambeam_net::NetError> {
+        let Some(token) = token else { return Ok(None) };
+        let exporter = export_pairing_secret(conn)?;
+        Ok(Some(build_pair_proof(
+            token,
+            &identity.public_key(),
+            &exporter,
+        )))
+    };
+    let pair_proof = proof(&first)?;
+    match finish_session(
+        dialer.clone(),
+        first,
+        client_name,
+        pair_proof,
+        video_caps.clone(),
+        PROTO_VERSION,
+    )
+    .await
+    {
+        Err(e) if is_version_refusal(&*e) => {}
+        other => return other,
+    }
+    let conn = dialer.dial().await?;
+    let pair_proof = proof(&conn)?;
+    finish_session(
+        dialer,
+        conn,
+        client_name,
+        pair_proof,
+        video_caps,
+        MIN_PROTO_VERSION,
+    )
+    .await
 }
 
 /// Bind the client socket in the destination's address family. A `[::]`
@@ -239,11 +365,11 @@ fn load_client_identity(
 // A first client-initiated macOS session may need the host user to approve the
 // Screen Recording prompt after pairing. Keep a finite deadline, but allow
 // enough time for that one-time OS consent interaction.
-const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn finish_session(
-    endpoint: quinn::Endpoint,
-    conn: quinn::Connection,
+    dialer: Dialer,
+    conn: Connection,
     client_name: &str,
     pair_proof: Option<[u8; 32]>,
     video_caps: VideoCaps,
@@ -252,7 +378,7 @@ async fn finish_session(
     tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
         finish_session_inner(
-            endpoint,
+            dialer,
             conn,
             client_name,
             pair_proof,
@@ -269,8 +395,8 @@ async fn finish_session(
 }
 
 async fn finish_session_inner(
-    endpoint: quinn::Endpoint,
-    conn: quinn::Connection,
+    dialer: Dialer,
+    conn: Connection,
     client_name: &str,
     pair_proof: Option<[u8; 32]>,
     video_caps: VideoCaps,
@@ -345,7 +471,7 @@ async fn finish_session_inner(
     let input = conn.open_uni().await?;
 
     Ok(ClientSession {
-        _endpoint: endpoint,
+        dialer,
         conn,
         send,
         recv: Some(recv),
@@ -364,11 +490,24 @@ async fn finish_session_inner(
     })
 }
 
+impl ClientSession {
+    /// After closing `conn`: wait until the goodbye has actually been sent.
+    pub async fn wait_closed(&self) {
+        match &self.dialer {
+            Dialer::Lan { endpoint, .. } => endpoint.wait_idle().await,
+            Dialer::Internet { dialer, .. } => dialer.close().await,
+        }
+    }
+}
+
 impl Drop for ClientSession {
     fn drop(&mut self) {
         // Close the QUIC session so the host drops stale "connected client" entries
         // immediately instead of waiting for a control-stream read timeout.
-        let _ = self.conn.close(0u32.into(), b"client session ended");
+        self.conn.close(0, b"client session ended");
+        if let Dialer::Internet { dialer, .. } = &self.dialer {
+            dialer.close_in_background();
+        }
     }
 }
 

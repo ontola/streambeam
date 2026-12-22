@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use streambeam_proto::pair::{PAIR_EXPORTER_LEN, compute_pair_proof, verify_pair_proof};
 
 use crate::error::{NetError, Result};
+use crate::transport::Connection;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PairedClient {
@@ -272,10 +273,9 @@ impl PairingStore {
     }
 }
 
-pub fn export_pairing_secret(conn: &quinn::Connection) -> Result<[u8; PAIR_EXPORTER_LEN]> {
+pub fn export_pairing_secret(conn: &Connection) -> Result<[u8; PAIR_EXPORTER_LEN]> {
     let mut out = [0u8; PAIR_EXPORTER_LEN];
-    conn.export_keying_material(&mut out, streambeam_proto::pair::PAIR_EXPORTER_LABEL, b"")
-        .map_err(|e| NetError::Other(format!("tls exporter failed: {e:?}")))?;
+    conn.export_keying_material(&mut out, streambeam_proto::pair::PAIR_EXPORTER_LABEL, b"")?;
     Ok(out)
 }
 

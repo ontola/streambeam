@@ -71,6 +71,11 @@ struct Opt {
     /// Pairing token lifetime in seconds.
     #[arg(long, default_value_t = 600)]
     token_ttl: u64,
+
+    /// Let devices outside this network connect with the pairing link,
+    /// directly or through a relay (docs/WAN.md). Also STREAMBEAM_INTERNET=1.
+    #[arg(long)]
+    internet: bool,
 }
 
 /// `IDXGIOutput5::DuplicateOutput1` requires the calling process to be
@@ -145,6 +150,9 @@ fn build_config(
 
 fn run_cli(opt: Opt) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let controls = std::sync::Arc::new(server::HostControls::new());
+    controls.set_internet_access(
+        opt.internet || std::env::var("STREAMBEAM_INTERNET").is_ok_and(|v| v == "1"),
+    );
     let config = build_config(opt, None, None, controls);
     eprintln!(
         "StreamBeam host {} (mock encoder — real capture in M2)",

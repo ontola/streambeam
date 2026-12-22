@@ -20,6 +20,8 @@ pub enum NetError {
     InvalidCert(&'static str),
     #[error("missing peer certificate")]
     MissingPeerCert,
+    #[error("connection lost: {0}")]
+    ConnectionLost(String),
     #[error("stream closed")]
     StreamClosed,
     #[error("discovery: {0}")]

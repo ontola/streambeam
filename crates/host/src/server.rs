@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use streambeam_net::{
-    Advertiser, HelloVerdict, Identity, PairingStore, advertise_ips, export_pairing_secret,
-    peer_pubkey, read_msg, server_config, write_msg,
+    Advertiser, Connection, HelloVerdict, Identity, InternetConfig, InternetListener, PairingStore,
+    RecvStream, SendDatagramError, SendStream, advertise_ips, export_pairing_secret, quinn,
+    read_msg, server_config, write_msg,
 };
 use streambeam_proto::control::{AudioParams, ClientMsg, HostInputMode, HostMsg};
 use streambeam_proto::fec::{encode_audio_packet, encode_video_frame};
@@ -23,9 +24,9 @@ use crate::encode::{Codec, VideoEncoder, default_bitrate_bps};
 use crate::mock::MockEncoder;
 use crate::pairing_gate::{APPROVAL_TIMEOUT, ApprovalGate, fingerprint};
 
-impl CloseableConn for quinn::Connection {
+impl CloseableConn for Connection {
     fn close_stream(&self) {
-        self.close(0u32.into(), b"superseded by new session");
+        self.close(0, b"superseded by new session");
     }
 }
 
@@ -130,6 +131,20 @@ pub struct HostConfig {
     /// `audio::live` — dev/mock hosts only. Real hosts stay silent instead of
     /// playing a test tone at the viewer.
     pub audio_tone_fallback: bool,
+    /// Relays for connections from outside this network. Only used while
+    /// [`HostControls::set_internet_access`] is on.
+    pub internet: InternetConfig,
+}
+
+/// Whether devices outside this network can reach the host right now.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum InternetStatus {
+    #[default]
+    Off,
+    /// On, but no relay is connected (yet): the link only works locally.
+    Connecting,
+    Online,
+    Failed(String),
 }
 
 /// Runtime state the tray GUI reads and flips: discoverability, whether new
@@ -147,7 +162,7 @@ pub struct HostControls {
     /// connection only gets a fraction of the frames, which looks exactly
     /// like "0 fps, black screen" to whichever client loses the race. See
     /// `active_stream.rs` for the handoff logic and its regression test.
-    active_stream: ActiveStreamTracker<quinn::Connection>,
+    active_stream: ActiveStreamTracker<Connection>,
     /// Set once by `run()` so `forget` can also drop the persisted pairing.
     pairing: Mutex<Option<(Arc<Mutex<PairingStore>>, Option<std::path::PathBuf>)>>,
     /// Set by `request_shutdown` to stop `run`'s accept loop; the `Notify`
@@ -159,6 +174,9 @@ pub struct HostControls {
     clipboard_revision: AtomicU64,
     /// One-at-a-time + cooldown limits on the "Pair with this device?" prompt.
     approval_gate: ApprovalGate,
+    /// Off by default: being reachable from the internet is the owner's call.
+    internet_access: tokio::sync::watch::Sender<bool>,
+    internet_status: tokio::sync::watch::Sender<InternetStatus>,
 }
 
 #[derive(Clone)]
@@ -202,7 +220,27 @@ impl HostControls {
             clipboard_from_client: Mutex::new(None),
             clipboard_revision: AtomicU64::new(0),
             approval_gate: ApprovalGate::new(),
+            internet_access: tokio::sync::watch::channel(false).0,
+            internet_status: tokio::sync::watch::channel(InternetStatus::Off).0,
         }
+    }
+
+    /// Let devices outside this network connect with a pairing link, or stop
+    /// that and end their sessions. Takes effect while the host runs.
+    pub fn set_internet_access(&self, on: bool) {
+        self.internet_access.send_if_modified(|current| {
+            let changed = *current != on;
+            *current = on;
+            changed
+        });
+    }
+
+    pub fn internet_access(&self) -> bool {
+        *self.internet_access.borrow()
+    }
+
+    pub fn internet_status(&self) -> InternetStatus {
+        self.internet_status.borrow().clone()
     }
 
     /// Publish this host's current text clipboard to active viewers.
@@ -246,7 +284,7 @@ impl HostControls {
 
     /// Claim the shared encoder for `(addr, conn)` — see `active_stream.rs`
     /// for the handoff logic (and why it must *wait*, not just close).
-    async fn start_streaming(&self, addr: SocketAddr, conn: &quinn::Connection) {
+    async fn start_streaming(&self, addr: SocketAddr, conn: &Connection) {
         self.active_stream.start_streaming(addr, conn).await;
     }
 
@@ -652,7 +690,47 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
         addrs,
         ttl_secs: config.token_ttl_secs,
         payload_tx: config.pairing_payload_tx.clone(),
+        relay: Mutex::new(None),
+        current: Mutex::new(None),
     });
+    let audio = Arc::new(if config.audio_tone_fallback {
+        OpusCatalog::bundled()
+    } else {
+        OpusCatalog {
+            packets: Vec::new(),
+        }
+    });
+    let clients = ClientContext {
+        store: store.clone(),
+        encoder_cell,
+        audio,
+        // Fallback/ceiling only — the encoder build itself is deferred to the
+        // first `SessionRequest` (see `handle_client`), so a client's real
+        // requested resolution/fps is honored instead of these defaults.
+        default_fps: config.fps,
+        default_max_dim: config.max_encode_dim,
+        paired_store: paired_path,
+        approval_tx: config.pairing_request_tx.clone(),
+        controls: controls.clone(),
+    };
+    let (stop_internet, internet_stopped) = tokio::sync::watch::channel(false);
+    let internet = tokio::spawn(serve_internet(
+        identity,
+        config.internet.clone(),
+        publisher.clone(),
+        clients.clone(),
+        internet_stopped,
+    ));
+    if controls.internet_access() && config.pairing_payload_tx.is_none() {
+        // Without a UI the first printed code is the one people copy, so give
+        // the relay a moment to get into it.
+        let mut status = controls.internet_status.subscribe();
+        let _ = tokio::time::timeout(
+            Duration::from_secs(10),
+            status.wait_for(|s| matches!(s, InternetStatus::Online | InternetStatus::Failed(_))),
+        )
+        .await;
+    }
     // The first code goes to stdout (scripts pipe it); later codes only to
     // the UI/stderr so stdout stays exactly one `sbm1:` line.
     publisher.publish(true)?;
@@ -678,14 +756,6 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
     log!("streambeam-host listening on {addr} — scan QR or paste sbm1: into the Android app");
     log!("LAN addresses: {:?}", pairing_addrs(addr));
 
-    let audio = Arc::new(if config.audio_tone_fallback {
-        OpusCatalog::bundled()
-    } else {
-        OpusCatalog {
-            packets: Vec::new(),
-        }
-    });
-
     loop {
         if controls.is_shutdown_requested() {
             break;
@@ -706,38 +776,20 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
             incoming.refuse();
             continue;
         }
-        let store = store.clone();
-        let audio = audio.clone();
-        let paired_path = paired_path.clone();
-        let approval_tx = config.pairing_request_tx.clone();
-        let controls = controls.clone();
-        let encoder_cell = encoder_cell.clone();
-        // Fallback/ceiling only now — the encoder build itself is deferred
-        // further, to the first `SessionRequest` (see `handle_client`), so a
-        // client's real requested resolution/fps can actually be honored
-        // instead of always falling back to these CLI/env defaults.
-        let default_fps = config.fps;
-        let default_max_dim = config.max_encode_dim;
-
+        let clients = clients.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_client(
-                incoming,
-                store,
-                encoder_cell,
-                audio,
-                default_fps,
-                default_max_dim,
-                paired_path,
-                approval_tx,
-                controls,
-            )
-            .await
-            {
+            let result = match incoming.await {
+                Ok(conn) => handle_client(conn.into(), clients).await,
+                Err(e) => Err(e.into()),
+            };
+            if let Err(e) = result {
                 log!("connection failed: {e}");
             }
         });
     }
 
+    let _ = stop_internet.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(3), internet).await;
     // Close any live connections immediately and release the UDP port so a
     // restart (Stop → Start beaming) can bind it again.
     endpoint.close(0u32.into(), b"host stopped");
@@ -756,20 +808,61 @@ struct PairingPublisher {
     addrs: Vec<SocketAddr>,
     ttl_secs: u64,
     payload_tx: Option<std::sync::mpsc::Sender<String>>,
+    /// Relay to put in the link while internet access is up.
+    relay: Mutex<Option<String>>,
+    /// The code on screen (token, expiry), to re-issue its link unchanged
+    /// when only the relay differs.
+    current: Mutex<Option<([u8; 16], u64)>>,
 }
 
 impl PairingPublisher {
-    fn publish(&self, first: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let token = self.store.lock().unwrap().mint_token(self.ttl_secs);
-        let expires_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + self.ttl_secs;
-        let info = PairInfo {
+    /// Put `relay` in the link. The code itself stays valid, so a link that
+    /// was already copied keeps working.
+    fn set_relay(&self, relay: Option<String>) {
+        {
+            let mut current = self.relay.lock().unwrap();
+            if *current == relay {
+                return;
+            }
+            *current = relay;
+        }
+        let shown = *self.current.lock().unwrap();
+        let Some((token, expires_unix)) = shown else {
+            return;
+        };
+        if self.store.lock().unwrap().active_token() != Some(token) {
+            return;
+        }
+        match self.info(token, expires_unix).encode_url() {
+            Ok(link) => self.show(link),
+            Err(e) => log!("could not update the pairing link: {e}"),
+        }
+    }
+
+    fn info(&self, token: [u8; 16], expires_unix: u64) -> PairInfo {
+        PairInfo {
             version: PAIR_PAYLOAD_VERSION,
             host_name: self.host_name.clone(),
             host_pubkey: self.host_pubkey,
             addrs: self.addrs.clone(),
             token,
             expires_unix,
-        };
+            relay: self.relay.lock().unwrap().clone(),
+        }
+    }
+
+    fn show(&self, link: String) {
+        crate::qr::print_terminal(&link);
+        if let Some(tx) = &self.payload_tx {
+            let _ = tx.send(link);
+        }
+    }
+
+    fn publish(&self, first: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let token = self.store.lock().unwrap().mint_token(self.ttl_secs);
+        let expires_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + self.ttl_secs;
+        *self.current.lock().unwrap() = Some((token, expires_unix));
+        let info = self.info(token, expires_unix);
         // The QR carries the streambeam.eu link form: it opens the app
         // directly when installed, or the download/fallback page when not.
         let link = info.encode_url()?;
@@ -780,10 +873,7 @@ impl PairingPublisher {
         } else {
             log!("new pairing code ready (the previous one was used or expired)");
         }
-        crate::qr::print_terminal(&link);
-        if let Some(tx) = &self.payload_tx {
-            let _ = tx.send(link);
-        }
+        self.show(link);
         Ok(())
     }
 }
@@ -835,14 +925,19 @@ const MAX_CLIENT_FPS: u32 = 120;
 
 /// Deliver the reason before dropping the connection. write_msg only queues
 /// bytes; an immediate close can otherwise turn PairReject into "stream closed".
-async fn finish_rejection(send: &mut quinn::SendStream) {
+async fn finish_rejection(send: &mut SendStream) {
     if send.finish().is_ok() {
         let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
     }
 }
 
-async fn handle_client(
-    incoming: quinn::Incoming,
+/// An authenticated peer says `Hello` right after connecting; anything slower
+/// is not a StreamBeam viewer and shouldn't hold a connection open.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What every connection handler shares, whichever way the peer came in.
+#[derive(Clone)]
+struct ClientContext {
     store: Arc<Mutex<PairingStore>>,
     encoder_cell: Arc<SharedEncoderCell>,
     audio: Arc<OpusCatalog>,
@@ -851,13 +946,120 @@ async fn handle_client(
     paired_store: Option<std::path::PathBuf>,
     approval_tx: Option<std::sync::mpsc::Sender<PairApproval>>,
     controls: Arc<HostControls>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let conn = incoming.await?;
-    log!("client connected from {}", conn.remote_address());
+}
 
-    let (mut send, mut recv) = conn.accept_bi().await?;
+/// Accept viewers from outside this network while the owner allows it. Runs
+/// for the host's lifetime and follows [`HostControls::set_internet_access`].
+async fn serve_internet(
+    identity: Identity,
+    config: InternetConfig,
+    publisher: Arc<PairingPublisher>,
+    clients: ClientContext,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let controls = clients.controls.clone();
+    let mut wanted = controls.internet_access.subscribe();
+    let set_status = |status: InternetStatus| {
+        controls.internet_status.send_if_modified(|current| {
+            let changed = *current != status;
+            if changed {
+                log!("internet access: {status:?}");
+                *current = status;
+            }
+            changed
+        });
+    };
+    loop {
+        set_status(InternetStatus::Off);
+        tokio::select! {
+            _ = stop.wait_for(|s| *s) => return,
+            on = wanted.wait_for(|w| *w) => if on.is_err() { return },
+        }
+        set_status(InternetStatus::Connecting);
+        let listener = match InternetListener::bind(&identity, &config).await {
+            Ok(listener) => listener,
+            Err(e) => {
+                set_status(InternetStatus::Failed(e.to_string()));
+                tokio::select! {
+                    _ = stop.wait_for(|s| *s) => return,
+                    _ = wanted.wait_for(|w| !*w) => {}
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                }
+                continue;
+            }
+        };
+        let mut poll = tokio::time::interval(Duration::from_millis(500));
+        let stopping = loop {
+            tokio::select! {
+                _ = stop.wait_for(|s| *s) => break true,
+                _ = wanted.wait_for(|w| !*w) => break false,
+                _ = poll.tick() => {
+                    if listener.is_online() {
+                        // The nearest relay can change, e.g. after moving a
+                        // laptop; the link has to name the current one.
+                        publisher.set_relay(listener.relay());
+                        set_status(InternetStatus::Online);
+                    } else {
+                        set_status(InternetStatus::Connecting);
+                    }
+                }
+                incoming = listener.accept() => {
+                    let Some(incoming) = incoming else { break false };
+                    if !controls.accepts_connections() {
+                        incoming.refuse();
+                        continue;
+                    }
+                    let clients = clients.clone();
+                    tokio::spawn(async move {
+                        let result = match incoming.connect().await {
+                            Ok(conn) => handle_client(conn, clients).await,
+                            Err(e) => Err(e.into()),
+                        };
+                        if let Err(e) = result {
+                            log!("internet connection failed: {e}");
+                        }
+                    });
+                }
+            }
+        };
+        publisher.set_relay(None);
+        // Also ends the sessions that came in this way.
+        listener.close().await;
+        if stopping {
+            set_status(InternetStatus::Off);
+            return;
+        }
+    }
+}
+
+async fn handle_client(
+    conn: Connection,
+    clients: ClientContext,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let ClientContext {
+        store,
+        encoder_cell,
+        audio,
+        default_fps,
+        default_max_dim,
+        paired_store,
+        approval_tx,
+        controls,
+    } = clients;
+    if conn.is_internet() {
+        log!("client connected over the internet ({:?})", conn.route());
+    } else {
+        log!("client connected from {}", conn.remote_address());
+    }
+
     let mut buf = Vec::new();
-    let hello: ClientMsg = read_msg(&mut recv, &mut buf).await?;
+    let (mut send, mut recv, hello) = tokio::time::timeout(HELLO_TIMEOUT, async {
+        let (send, mut recv) = conn.accept_bi().await?;
+        let hello: ClientMsg = read_msg(&mut recv, &mut buf).await?;
+        Ok::<_, streambeam_net::NetError>((send, recv, hello))
+    })
+    .await
+    .map_err(|_| "no Hello in time")??;
     let ClientMsg::Hello {
         proto_version,
         client_name,
@@ -882,7 +1084,7 @@ async fn handle_client(
         return Ok(());
     };
 
-    let client_pk = peer_pubkey(&conn)?;
+    let client_pk = conn.peer_pubkey()?;
     let exporter = export_pairing_secret(&conn)?;
     // Evaluate under the lock, but never hold it across the user-approval await.
     // Remember which code a QR-verified client proved, so two devices racing
@@ -906,6 +1108,22 @@ async fn handle_client(
             return Ok(());
         }
         HelloVerdict::NeedsApproval { proof_verified } => {
+            if !proof_verified && conn.is_internet() {
+                // On the LAN the owner may approve a device that merely found
+                // the host. From the internet that would let any stranger who
+                // knows the host's key raise prompts, so the link is required.
+                log!("pair rejected for {client_name}: no pairing link, over the internet");
+                write_msg(
+                    &mut send,
+                    &HostMsg::PairReject {
+                        reason: "pairing requires a current link when connecting over the internet"
+                            .into(),
+                    },
+                )
+                .await?;
+                finish_rejection(&mut send).await;
+                return Ok(());
+            }
             if !proof_verified && approval_tx.is_none() {
                 // Headless host, no approval UI, and the client presented no
                 // pairing proof: refuse rather than auto-enroll. Auto-approving
@@ -1457,12 +1675,12 @@ async fn handle_client(
         }
     }
 
-    conn.close(0u32.into(), b"bye");
+    conn.close(0, b"bye");
     Ok(())
 }
 
 async fn handle_input_stream(
-    mut recv: quinn::RecvStream,
+    mut recv: RecvStream,
     controls: Arc<HostControls>,
     input_lease: &crate::input_session::Lease<fn(InputEvent)>,
     control: tokio::sync::watch::Receiver<bool>,
@@ -1519,8 +1737,12 @@ async fn request_approval(
     answer.await.unwrap_or(false)
 }
 
+/// Where an internet session's bitrate starts; the controller moves it from
+/// there. Enough for a readable desktop on an ordinary home upload.
+const INTERNET_START_KBPS: u32 = 3_000;
+
 async fn stream_video(
-    conn: quinn::Connection,
+    conn: Connection,
     encoder: Arc<AsyncMutex<Box<dyn VideoEncoder>>>,
     ctl: Arc<StreamControl>,
     controls: Arc<HostControls>,
@@ -1629,6 +1851,9 @@ async fn stream_video(
     // ceiling without ever overshooting it violently at connect time.
     let mut current_bitrate_kbps = if manual_floor > 0 {
         manual_floor
+    } else if conn.is_internet() {
+        // A home upload or a relay may carry far less than a LAN.
+        INTERNET_START_KBPS.min(max_bitrate_kbps)
     } else {
         (max_bitrate_kbps / 4).max(4_000)
     };
@@ -1819,7 +2044,7 @@ async fn stream_video(
             window_bytes += dg.len() as u64;
             match conn.send_datagram_wait(dg.into()).await {
                 Ok(()) => {}
-                Err(quinn::SendDatagramError::TooLarge) => {
+                Err(SendDatagramError::TooLarge) => {
                     log!(
                         "video path MTU changed; restarting at a keyframe (limit {:?})",
                         conn.max_datagram_size()
@@ -1853,11 +2078,11 @@ async fn stream_video(
         if window_start.elapsed() >= Duration::from_secs(1) {
             let window_secs = window_start.elapsed().as_secs_f64().max(0.001);
             let qs = conn.stats();
-            let new_lost = qs.path.lost_packets.saturating_sub(last_lost_packets);
-            let new_congestion = qs
-                .path
-                .congestion_events
-                .saturating_sub(last_congestion_events);
+            let new_lost = qs.lost_packets.saturating_sub(last_lost_packets);
+            let new_congestion = qs.congestion_events.saturating_sub(last_congestion_events);
+            // A relay carries the stream over TCP, so an overloaded one shows
+            // up as sending taking too long rather than as lost packets.
+            let backed_up = conn.is_internet() && send_us > window_start.elapsed().as_micros() / 2;
 
             // Adaptive bitrate: any loss/congestion this window means the
             // path is already carrying more than it can — back off hard
@@ -1872,7 +2097,7 @@ async fn stream_video(
             } else {
                 min_bitrate_kbps
             };
-            if new_lost > 0 || new_congestion > 0 {
+            if new_lost > 0 || new_congestion > 0 || backed_up {
                 clean_windows = 0;
                 current_bitrate_kbps = (current_bitrate_kbps * 3 / 4).max(floor);
             } else {
@@ -1918,11 +2143,11 @@ async fn stream_video(
                 window_datagrams,
                 (window_bytes as f64 * 8.0 / 1000.0) / window_secs,
                 window_empty_ticks,
-                qs.path.rtt.as_millis(),
-                qs.path.cwnd,
+                qs.rtt.as_millis(),
+                qs.cwnd,
             );
-            last_lost_packets = qs.path.lost_packets;
-            last_congestion_events = qs.path.congestion_events;
+            last_lost_packets = qs.lost_packets;
+            last_congestion_events = qs.congestion_events;
             encode_wait_us = 0;
             shard_us = 0;
             send_us = 0;
@@ -1943,7 +2168,7 @@ async fn stream_video(
 }
 
 async fn stream_audio(
-    conn: quinn::Connection,
+    conn: Connection,
     catalog: Arc<OpusCatalog>,
     controls: Arc<HostControls>,
     packet_interval: Duration,

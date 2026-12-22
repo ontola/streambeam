@@ -343,6 +343,11 @@ HostSnapshot hostSnapshot() =>
 void hostSetDiscoverable({required bool on_}) =>
     StreambeamFfi.instance.api.crateApiHostSetDiscoverable(on_: on_);
 
+/// Let devices outside this network connect with the pairing link, or stop
+/// that (which ends their sessions). Off until chosen; remembered.
+void hostSetInternetAccess({required bool on_}) =>
+    StreambeamFfi.instance.api.crateApiHostSetInternetAccess(on_: on_);
+
 void hostSetAcceptsConnections({required bool on_}) =>
     StreambeamFfi.instance.api.crateApiHostSetAcceptsConnections(on_: on_);
 
@@ -487,16 +492,24 @@ class HostClientInfo {
   /// `false` when this device is view-only on this host.
   final bool canControl;
 
+  /// Connected from outside this network; `addr` is then only an id.
+  final bool viaInternet;
+
   const HostClientInfo({
     required this.name,
     required this.addr,
     required this.hostPubkey,
     required this.canControl,
+    required this.viaInternet,
   });
 
   @override
   int get hashCode =>
-      name.hashCode ^ addr.hashCode ^ hostPubkey.hashCode ^ canControl.hashCode;
+      name.hashCode ^
+      addr.hashCode ^
+      hostPubkey.hashCode ^
+      canControl.hashCode ^
+      viaInternet.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -506,7 +519,8 @@ class HostClientInfo {
           name == other.name &&
           addr == other.addr &&
           hostPubkey == other.hostPubkey &&
-          canControl == other.canControl;
+          canControl == other.canControl &&
+          viaInternet == other.viaInternet;
 }
 
 class HostPairRequest {
@@ -522,6 +536,7 @@ class HostPairRequest {
 
   /// Short form of the device key, e.g. `ab12-cd34-ef56`.
   final String fingerprint;
+  final bool viaInternet;
 
   const HostPairRequest({
     required this.id,
@@ -529,6 +544,7 @@ class HostPairRequest {
     required this.clientAddr,
     required this.proofVerified,
     required this.fingerprint,
+    required this.viaInternet,
   });
 
   @override
@@ -537,7 +553,8 @@ class HostPairRequest {
       clientName.hashCode ^
       clientAddr.hashCode ^
       proofVerified.hashCode ^
-      fingerprint.hashCode;
+      fingerprint.hashCode ^
+      viaInternet.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -548,7 +565,8 @@ class HostPairRequest {
           clientName == other.clientName &&
           clientAddr == other.clientAddr &&
           proofVerified == other.proofVerified &&
-          fingerprint == other.fingerprint;
+          fingerprint == other.fingerprint &&
+          viaInternet == other.viaInternet;
 }
 
 class HostSnapshot {
@@ -564,6 +582,12 @@ class HostSnapshot {
   final String? error;
   final bool discoverable;
   final bool acceptsConnections;
+
+  /// Whether the owner lets devices outside this network connect.
+  final bool internetAccess;
+
+  /// `off`, `connecting`, `online`, or `failed`.
+  final String internetStatus;
   final List<HostClientInfo> clients;
 
   /// Authenticated clients currently receiving this device's media stream.
@@ -580,6 +604,8 @@ class HostSnapshot {
     this.error,
     required this.discoverable,
     required this.acceptsConnections,
+    required this.internetAccess,
+    required this.internetStatus,
     required this.clients,
     required this.viewers,
     this.pendingApproval,
@@ -596,6 +622,8 @@ class HostSnapshot {
       error.hashCode ^
       discoverable.hashCode ^
       acceptsConnections.hashCode ^
+      internetAccess.hashCode ^
+      internetStatus.hashCode ^
       clients.hashCode ^
       viewers.hashCode ^
       pendingApproval.hashCode;
@@ -614,6 +642,8 @@ class HostSnapshot {
           error == other.error &&
           discoverable == other.discoverable &&
           acceptsConnections == other.acceptsConnections &&
+          internetAccess == other.internetAccess &&
+          internetStatus == other.internetStatus &&
           clients == other.clients &&
           viewers == other.viewers &&
           pendingApproval == other.pendingApproval;
@@ -631,6 +661,10 @@ class PlaybackDiagnostics {
   /// half this value; this does not include host processing or decode.
   final BigInt networkRttUs;
 
+  /// How the stream travels: `lan`, `direct` (internet, peer to peer),
+  /// `relayed` (internet, through a relay), or empty before it is known.
+  final String route;
+
   const PlaybackDiagnostics({
     required this.width,
     required this.height,
@@ -639,6 +673,7 @@ class PlaybackDiagnostics {
     required this.bytesReceived,
     required this.framesRendered,
     required this.networkRttUs,
+    required this.route,
   });
 
   @override
@@ -649,7 +684,8 @@ class PlaybackDiagnostics {
       codec.hashCode ^
       bytesReceived.hashCode ^
       framesRendered.hashCode ^
-      networkRttUs.hashCode;
+      networkRttUs.hashCode ^
+      route.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -662,7 +698,8 @@ class PlaybackDiagnostics {
           codec == other.codec &&
           bytesReceived == other.bytesReceived &&
           framesRendered == other.framesRendered &&
-          networkRttUs == other.networkRttUs;
+          networkRttUs == other.networkRttUs &&
+          route == other.route;
 }
 
 class PlaybackDisplay {
@@ -736,16 +773,24 @@ class SavedHostInfo {
   final List<String> addrs;
   final Uint8List hostPubkey;
 
+  /// It can also be reached from outside its network.
+  final bool hasRelay;
+
   const SavedHostInfo({
     required this.name,
     required this.port,
     required this.addrs,
     required this.hostPubkey,
+    required this.hasRelay,
   });
 
   @override
   int get hashCode =>
-      name.hashCode ^ port.hashCode ^ addrs.hashCode ^ hostPubkey.hashCode;
+      name.hashCode ^
+      port.hashCode ^
+      addrs.hashCode ^
+      hostPubkey.hashCode ^
+      hasRelay.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -755,7 +800,8 @@ class SavedHostInfo {
           name == other.name &&
           port == other.port &&
           addrs == other.addrs &&
-          hostPubkey == other.hostPubkey;
+          hostPubkey == other.hostPubkey &&
+          hasRelay == other.hasRelay;
 }
 
 class StreamStats {
