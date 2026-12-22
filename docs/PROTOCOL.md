@@ -20,6 +20,15 @@ pinned Ed25519 keys. `PROTO_VERSION = 7`, `MIN_PROTO_VERSION = 6`.
   the client is committed to the paired store. Nothing is sent to a peer before
   `Hello` is verified.
 
+### Over the internet
+
+The same messages run over an iroh connection (ALPN unchanged), dialled by
+`host_pubkey` through the link's relay; see [WAN.md](WAN.md). Both sides use
+their StreamBeam Ed25519 key as iroh identity, so TLS proves the same keys and
+the exporter-bound pairing proof is identical. One rule is stricter: an unknown
+client without a valid proof is always rejected, never offered for approval.
+On either route the host drops a connection that sends no `Hello` in 20 s.
+
 ## Pairing
 
 Payload: `sbm1:` + base64url(postcard(PairInfo))
@@ -42,7 +51,13 @@ PairInfo {
     token: [u8; 16],        // one-time, valid only while the QR is displayed
     expires_unix: u64,
 }
+// optionally followed by: relay: String (postcard)
 ```
+
+The trailing `relay` (2026-12-22) is the URL of the relay the host can be
+reached through from outside its network. It is present only while internet
+access is on. Older apps ignore the extra bytes and use `addrs`; decoders must
+ignore anything after it.
 
 Enrollment (first message on control stream S0):
 

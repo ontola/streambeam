@@ -7,6 +7,53 @@ See also: [PLAN.md](PLAN.md) (milestones) · [PROTOCOL.md](PROTOCOL.md) (pairing
 
 ---
 
+## Status: first version built (2026-12-22)
+
+Off by default. The host owner turns on **Connect over the internet** (app), or
+starts the headless host with `--internet` / `STREAMBEAM_INTERNET=1`. The
+pairing link then also names a relay, and works from any network.
+
+How it differs from the proposal below:
+
+- `crates/net/src/transport.rs` has one `Connection` type over quinn (LAN) and
+  iroh (internet). iroh has its own QUIC stack, so this is an enum, not a trait.
+- The iroh endpoint uses the host's existing Ed25519 key: `host_pubkey` *is*
+  the `EndpointId`. Hello, pairing proof and approval run unchanged on top.
+- The relay URL is in the link, and saved with the host for reconnecting. We
+  publish nothing to iroh's DNS lookup service. The viewer only talks to the
+  relay in the link, so a custom relay needs configuring on the host alone.
+- The viewer tries the LAN address for 2 seconds, then the internet. iroh
+  starts on the relay and moves to a direct path when hole punching works;
+  the player's diagnostics panel shows which one is in use.
+- Unknown devices need a current link over the internet. The LAN's "found you,
+  may I pair?" prompt does not exist there, so strangers can't raise prompts.
+- Bitrate starts at 3 Mbps, and time spent waiting to send counts as
+  congestion: a relay runs over TCP, so overload shows up as delay, not loss.
+
+| Variable | Effect |
+|---|---|
+| `STREAMBEAM_INTERNET=1` | Turn access on (headless host) |
+| `STREAMBEAM_RELAYS=https://…,https://…` | Use these relays (host) |
+| `STREAMBEAM_RELAY_ONLY=1` | Never go direct, to measure the relay (either side) |
+
+Not done yet:
+
+- **Relays for production.** The default is n0's public relays, which are
+  rate-limited and meant for development. Run or rent our own before release.
+- **Measurements.** Tested against a relay on localhost only. Latency, quality
+  and hole punching between real networks are unknown.
+- **One-time access** for helping someone: a paired device can still return
+  without a new approval. End-of-session expiry is the next step.
+- The Windows background service (lock screen, UAC) stays LAN-only.
+- A device paired without a relay in its link needs a new link once. A changed
+  relay is not pushed to paired devices either.
+- Android uses iroh's fallback DNS servers, because we don't hand it the JNI
+  context it needs to read the system's.
+
+The rest of this document is the original analysis.
+
+---
+
 ## Goal
 
 Pairing UX is solved on LAN: scan QR, pinned Ed25519 key, mutual TLS, play.

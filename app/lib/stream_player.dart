@@ -699,6 +699,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen>
       codec: snap.codec,
       bytesPerSec: bytesPerSec,
       networkRttMs: snap.networkRttUs.toDouble() / 1000.0,
+      route: snap.route,
     );
     if (next != _liveDiagListenable.value) {
       _liveDiagListenable.value = next;
@@ -2178,6 +2179,7 @@ class _LiveDiagnostics {
     this.codec = '',
     this.bytesPerSec = 0,
     this.networkRttMs = 0,
+    this.route = '',
   });
 
   final int width;
@@ -2187,6 +2189,7 @@ class _LiveDiagnostics {
   final String codec;
   final double bytesPerSec;
   final double networkRttMs;
+  final String route;
 
   bool get hasResolution => width > 0 && height > 0;
 
@@ -2199,6 +2202,7 @@ class _LiveDiagnostics {
     bytesPerSec.round(),
     networkRttMs.round(),
     codec,
+    route,
   );
 
   @override
@@ -2211,7 +2215,8 @@ class _LiveDiagnostics {
           (renderFps - other.renderFps).abs() < 0.05 &&
           (bytesPerSec - other.bytesPerSec).abs() < 100 &&
           (networkRttMs - other.networkRttMs).abs() < 0.1 &&
-          codec == other.codec;
+          codec == other.codec &&
+          route == other.route;
 }
 
 class _StreamMenu extends StatelessWidget {
@@ -2929,6 +2934,17 @@ class _DiagnosticsPanel extends StatelessWidget {
         _DiagRow(
           label: 'Codec',
           value: codec,
+          labelStyle: labelStyle,
+          valueStyle: valueStyle,
+        ),
+        _DiagRow(
+          label: 'Connection',
+          value: switch (diagnostics.route) {
+            'lan' => 'Local network',
+            'direct' => 'Internet, direct',
+            'relayed' => 'Internet, via relay',
+            _ => '—',
+          },
           labelStyle: labelStyle,
           valueStyle: valueStyle,
         ),

@@ -363,8 +363,8 @@ async fn run(opt: &Opt, verify: bool) -> Result<(), Box<dyn std::error::Error + 
     }
 
     let _ = write_msg(&mut session.send, &ClientMsg::Bye).await;
-    session.conn.close(0u32.into(), b"bye");
-    session._endpoint.wait_idle().await;
+    session.conn.close(0, b"bye");
+    session.wait_closed().await;
     Ok(())
 }
 

@@ -615,6 +615,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
               : (primary?.hostPubkey ?? const []),
           online: primary != null,
           isSaved: true,
+          hasRelay: saved.hasRelay,
           needsPairing: _needsPairing.contains(savedKey),
           discovered: primary,
           alternates: group == null ? const [] : group.skip(1).toList(),
@@ -696,7 +697,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     bool skipSetup = false,
   }) async {
     if (_busy) return;
-    if (!entry.online) {
+    if (!entry.canConnect) {
       _reportError('${entry.name} is offline.');
       return;
     }
@@ -710,7 +711,17 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       return;
     }
     if (entry.isSaved) {
-      await _beginSession(reconnect: true);
+      // Not seen on this network: Rust tries the last address briefly, then
+      // the host's relay.
+      await _connectLanHost(
+        DiscoveredHost(
+          name: entry.name,
+          port: entry.port,
+          addrs: entry.addrs,
+          hostPubkey: Uint8List.fromList(entry.hostPubkey),
+          platform: '',
+        ),
+      );
     }
   }
 
@@ -2291,10 +2302,15 @@ class _HostListEntry {
     required this.hostPubkey,
     required this.online,
     required this.isSaved,
+    this.hasRelay = false,
     this.needsPairing = false,
     this.discovered,
     this.alternates = const [],
   });
+
+  /// Offline only means "not seen on this network"; with a relay it may still
+  /// be reachable.
+  bool get canConnect => online || hasRelay;
 
   final String name;
   final List<String> addrs;
@@ -2302,6 +2318,9 @@ class _HostListEntry {
   final List<int> hostPubkey;
   final bool online;
   final bool isSaved;
+
+  /// Saved from a link that also works outside the host's network.
+  final bool hasRelay;
   final bool needsPairing;
   final DiscoveredHost? discovered;
 
@@ -2415,7 +2434,7 @@ class _DevicesSection extends StatelessWidget {
           _EmptyDevices(discovering: discovering)
         else
           ...hosts.map((h) {
-            final canTap = onHostTap != null && h.online;
+            final canTap = onHostTap != null && h.canConnect;
             return DeviceTile(
               icon: h.platformIcon,
               title: h.name,
@@ -2425,6 +2444,8 @@ class _DevicesSection extends StatelessWidget {
                         : h.isSaved
                         ? 'Tap to start streaming'
                         : 'Set up a connection'
+                  : h.canConnect
+                  ? 'Not on this network. Tap to try over the internet'
                   : h.addressLabel,
               active: h.online,
               onTap: canTap ? () => onHostTap!(h) : null,

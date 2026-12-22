@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1156433789;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 104459409;
 
 // Section: executor
 
@@ -448,6 +448,36 @@ fn wire__crate__api__host_set_discoverable_impl(
             deserializer.end();
             transform_result_sse::<_, String>((move || {
                 let output_ok = crate::api::host_set_discoverable(api_on)?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__host_set_internet_access_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "host_set_internet_access",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_on = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok = crate::api::host_set_internet_access(api_on)?;
                 Ok(output_ok)
             })())
         },
@@ -2063,11 +2093,13 @@ impl SseDecode for crate::api::HostClientInfo {
         let mut var_addr = <String>::sse_decode(deserializer);
         let mut var_hostPubkey = <Vec<u8>>::sse_decode(deserializer);
         let mut var_canControl = <bool>::sse_decode(deserializer);
+        let mut var_viaInternet = <bool>::sse_decode(deserializer);
         return crate::api::HostClientInfo {
             name: var_name,
             addr: var_addr,
             host_pubkey: var_hostPubkey,
             can_control: var_canControl,
+            via_internet: var_viaInternet,
         };
     }
 }
@@ -2080,12 +2112,14 @@ impl SseDecode for crate::api::HostPairRequest {
         let mut var_clientAddr = <String>::sse_decode(deserializer);
         let mut var_proofVerified = <bool>::sse_decode(deserializer);
         let mut var_fingerprint = <String>::sse_decode(deserializer);
+        let mut var_viaInternet = <bool>::sse_decode(deserializer);
         return crate::api::HostPairRequest {
             id: var_id,
             client_name: var_clientName,
             client_addr: var_clientAddr,
             proof_verified: var_proofVerified,
             fingerprint: var_fingerprint,
+            via_internet: var_viaInternet,
         };
     }
 }
@@ -2102,6 +2136,8 @@ impl SseDecode for crate::api::HostSnapshot {
         let mut var_error = <Option<String>>::sse_decode(deserializer);
         let mut var_discoverable = <bool>::sse_decode(deserializer);
         let mut var_acceptsConnections = <bool>::sse_decode(deserializer);
+        let mut var_internetAccess = <bool>::sse_decode(deserializer);
+        let mut var_internetStatus = <String>::sse_decode(deserializer);
         let mut var_clients = <Vec<crate::api::HostClientInfo>>::sse_decode(deserializer);
         let mut var_viewers = <Vec<crate::api::HostClientInfo>>::sse_decode(deserializer);
         let mut var_pendingApproval =
@@ -2116,6 +2152,8 @@ impl SseDecode for crate::api::HostSnapshot {
             error: var_error,
             discoverable: var_discoverable,
             accepts_connections: var_acceptsConnections,
+            internet_access: var_internetAccess,
+            internet_status: var_internetStatus,
             clients: var_clients,
             viewers: var_viewers,
             pending_approval: var_pendingApproval,
@@ -2275,6 +2313,7 @@ impl SseDecode for crate::api::PlaybackDiagnostics {
         let mut var_bytesReceived = <u64>::sse_decode(deserializer);
         let mut var_framesRendered = <u64>::sse_decode(deserializer);
         let mut var_networkRttUs = <u64>::sse_decode(deserializer);
+        let mut var_route = <String>::sse_decode(deserializer);
         return crate::api::PlaybackDiagnostics {
             width: var_width,
             height: var_height,
@@ -2283,6 +2322,7 @@ impl SseDecode for crate::api::PlaybackDiagnostics {
             bytes_received: var_bytesReceived,
             frames_rendered: var_framesRendered,
             network_rtt_us: var_networkRttUs,
+            route: var_route,
         };
     }
 }
@@ -2326,11 +2366,13 @@ impl SseDecode for crate::api::SavedHostInfo {
         let mut var_port = <u16>::sse_decode(deserializer);
         let mut var_addrs = <Vec<String>>::sse_decode(deserializer);
         let mut var_hostPubkey = <Vec<u8>>::sse_decode(deserializer);
+        let mut var_hasRelay = <bool>::sse_decode(deserializer);
         return crate::api::SavedHostInfo {
             name: var_name,
             port: var_port,
             addrs: var_addrs,
             host_pubkey: var_hostPubkey,
+            has_relay: var_hasRelay,
         };
     }
 }
@@ -2407,15 +2449,15 @@ fn pde_ffi_dispatcher_primary_impl(
         2 => wire__crate__api__connect_and_receive_impl(port, ptr, rust_vec_len, data_len),
         3 => wire__crate__api__discover_hosts_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__forget_saved_host_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__play_discovered_host_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__play_stream_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__play_stream_desktop_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__play_stream_desktop_known_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__reconnect_play_stream_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__save_host_from_payload_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__set_app_data_dir_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__set_device_name_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__play_discovered_host_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__play_stream_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__play_stream_desktop_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__play_stream_desktop_known_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__reconnect_play_stream_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__save_host_from_payload_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__set_app_data_dir_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__set_device_name_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2438,42 +2480,43 @@ fn pde_ffi_dispatcher_sync_impl(
         11 => wire__crate__api__host_set_accepts_connections_impl(ptr, rust_vec_len, data_len),
         12 => wire__crate__api__host_set_client_control_impl(ptr, rust_vec_len, data_len),
         13 => wire__crate__api__host_set_discoverable_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__host_snapshot_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__host_take_remote_clipboard_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__load_saved_host_info_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__playback_diagnostics_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__playback_displays_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__playback_frames_rendered_impl(ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__playback_host_accepts_touch_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__request_host_power_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__saved_host_can_wake_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__saved_host_label_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__secure_desktop_set_enabled_impl(ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__secure_desktop_status_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__select_playback_display_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__selected_playback_display_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__send_clipboard_text_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__send_gamepad_plug_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__send_gamepad_state_impl(ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__send_key_impl(ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__send_mouse_abs_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__send_mouse_button_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__send_mouse_click_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__send_mouse_move_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__send_mouse_scroll_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__send_secure_attention_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__send_touch_frame_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__session_can_control_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__set_audio_muted_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__set_clipboard_sync_enabled_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__set_custom_device_name_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__start_host_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__stop_host_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__stop_playback_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__streambeam_version_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__take_remote_clipboard_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__take_rumble_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__wake_saved_host_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__host_set_internet_access_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__host_snapshot_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__host_take_remote_clipboard_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__load_saved_host_info_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__playback_diagnostics_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__playback_displays_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__playback_frames_rendered_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__playback_host_accepts_touch_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__request_host_power_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__saved_host_can_wake_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__saved_host_label_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__secure_desktop_set_enabled_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__secure_desktop_status_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__select_playback_display_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__selected_playback_display_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__send_clipboard_text_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__send_gamepad_plug_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__send_gamepad_state_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__send_key_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__send_mouse_abs_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__send_mouse_button_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__send_mouse_click_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__send_mouse_move_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__send_mouse_scroll_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__send_secure_attention_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__send_touch_frame_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__session_can_control_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__set_audio_muted_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__set_clipboard_sync_enabled_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__set_custom_device_name_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__start_host_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__stop_host_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__stop_playback_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__streambeam_version_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__take_remote_clipboard_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__take_rumble_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__wake_saved_host_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2535,6 +2578,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::HostClientInfo {
             self.addr.into_into_dart().into_dart(),
             self.host_pubkey.into_into_dart().into_dart(),
             self.can_control.into_into_dart().into_dart(),
+            self.via_internet.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2554,6 +2598,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::HostPairRequest {
             self.client_addr.into_into_dart().into_dart(),
             self.proof_verified.into_into_dart().into_dart(),
             self.fingerprint.into_into_dart().into_dart(),
+            self.via_internet.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2579,6 +2624,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::HostSnapshot {
             self.error.into_into_dart().into_dart(),
             self.discoverable.into_into_dart().into_dart(),
             self.accepts_connections.into_into_dart().into_dart(),
+            self.internet_access.into_into_dart().into_dart(),
+            self.internet_status.into_into_dart().into_dart(),
             self.clients.into_into_dart().into_dart(),
             self.viewers.into_into_dart().into_dart(),
             self.pending_approval.into_into_dart().into_dart(),
@@ -2603,6 +2650,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::PlaybackDiagnostics {
             self.bytes_received.into_into_dart().into_dart(),
             self.frames_rendered.into_into_dart().into_dart(),
             self.network_rtt_us.into_into_dart().into_dart(),
+            self.route.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2664,6 +2712,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::SavedHostInfo {
             self.port.into_into_dart().into_dart(),
             self.addrs.into_into_dart().into_dart(),
             self.host_pubkey.into_into_dart().into_dart(),
+            self.has_relay.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2758,6 +2807,7 @@ impl SseEncode for crate::api::HostClientInfo {
         <String>::sse_encode(self.addr, serializer);
         <Vec<u8>>::sse_encode(self.host_pubkey, serializer);
         <bool>::sse_encode(self.can_control, serializer);
+        <bool>::sse_encode(self.via_internet, serializer);
     }
 }
 
@@ -2769,6 +2819,7 @@ impl SseEncode for crate::api::HostPairRequest {
         <String>::sse_encode(self.client_addr, serializer);
         <bool>::sse_encode(self.proof_verified, serializer);
         <String>::sse_encode(self.fingerprint, serializer);
+        <bool>::sse_encode(self.via_internet, serializer);
     }
 }
 
@@ -2784,6 +2835,8 @@ impl SseEncode for crate::api::HostSnapshot {
         <Option<String>>::sse_encode(self.error, serializer);
         <bool>::sse_encode(self.discoverable, serializer);
         <bool>::sse_encode(self.accepts_connections, serializer);
+        <bool>::sse_encode(self.internet_access, serializer);
+        <String>::sse_encode(self.internet_status, serializer);
         <Vec<crate::api::HostClientInfo>>::sse_encode(self.clients, serializer);
         <Vec<crate::api::HostClientInfo>>::sse_encode(self.viewers, serializer);
         <Option<crate::api::HostPairRequest>>::sse_encode(self.pending_approval, serializer);
@@ -2924,6 +2977,7 @@ impl SseEncode for crate::api::PlaybackDiagnostics {
         <u64>::sse_encode(self.bytes_received, serializer);
         <u64>::sse_encode(self.frames_rendered, serializer);
         <u64>::sse_encode(self.network_rtt_us, serializer);
+        <String>::sse_encode(self.route, serializer);
     }
 }
 
@@ -2954,6 +3008,7 @@ impl SseEncode for crate::api::SavedHostInfo {
         <u16>::sse_encode(self.port, serializer);
         <Vec<String>>::sse_encode(self.addrs, serializer);
         <Vec<u8>>::sse_encode(self.host_pubkey, serializer);
+        <bool>::sse_encode(self.has_relay, serializer);
     }
 }
 

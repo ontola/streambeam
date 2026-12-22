@@ -128,6 +128,9 @@ pub struct PlaybackDiagnostics {
     /// QUIC's smoothed round-trip time. One-way transport is estimated as
     /// half this value; this does not include host processing or decode.
     pub network_rtt_us: u64,
+    /// How the stream travels: `lan`, `direct` (internet, peer to peer),
+    /// `relayed` (internet, through a relay), or empty before it is known.
+    pub route: String,
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -140,6 +143,7 @@ pub fn playback_diagnostics() -> PlaybackDiagnostics {
         bytes_received: crate::playback::bytes_received(),
         frames_rendered: crate::playback::frames_rendered(),
         network_rtt_us: crate::playback::network_rtt_us(),
+        route: crate::playback::route().into(),
     }
 }
 
@@ -380,6 +384,8 @@ pub struct SavedHostInfo {
     pub port: u16,
     pub addrs: Vec<String>,
     pub host_pubkey: Vec<u8>,
+    /// It can also be reached from outside its network.
+    pub has_relay: bool,
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -391,6 +397,7 @@ pub fn load_saved_host_info() -> Option<SavedHostInfo> {
             port: primary.map(|a| a.port()).unwrap_or(47989),
             addrs: h.addrs.iter().map(|a| a.ip().to_string()).collect(),
             host_pubkey: h.host_pubkey.to_vec(),
+            has_relay: h.relay.is_some(),
         }
     })
 }
@@ -761,22 +768,23 @@ async fn play_stream_desktop_known_inner(
     let addr: std::net::SocketAddr = addr
         .parse()
         .map_err(|e| format!("invalid host address: {e}"))?;
-    let session = streambeam_core::connect_known(
+    // Facts learned in an earlier session or from the pairing link: keep them
+    // when re-saving the same host (the new `WakeInfo` arrives only later).
+    let cached = load_saved_host(&saved_host_path())
+        .ok()
+        .flatten()
+        .filter(|h| h.host_pubkey == pubkey);
+    let relay = cached.as_ref().and_then(|h| h.relay.clone());
+    let session = streambeam_core::connect_known_via(
         pubkey,
         addr,
+        relay.as_deref(),
         &crate::store::client_name(),
         &client_identity_path(),
         caps,
     )
     .await
     .map_err(|e| e.to_string())?;
-    // Carry cached Wake-on-LAN facts over when re-saving the same host —
-    // they were learned from a previous session's `WakeInfo` and this
-    // rewrite happens before the new session's copy arrives.
-    let cached = load_saved_host(&saved_host_path())
-        .ok()
-        .flatten()
-        .filter(|h| h.host_pubkey == pubkey);
     let _ = save_saved_host(
         &saved_host_path(),
         &SavedHost {
@@ -785,6 +793,7 @@ async fn play_stream_desktop_known_inner(
             addrs: vec![addr],
             mac: cached.as_ref().and_then(|h| h.mac),
             wol_broadcast: cached.as_ref().and_then(|h| h.wol_broadcast),
+            relay,
         },
     );
     desktop_stream_loop(session, sink).await
@@ -920,7 +929,7 @@ async fn desktop_stream_loop(
                 Ok(Err(e)) => return Err(e.to_string()),
                 Err(_) => return Err("timed out waiting for media".to_string()),
             };
-        crate::playback::note_network_rtt(session.conn.stats().path.rtt);
+        crate::playback::note_network(&session.conn);
 
         // Greedily grab anything already sitting in the receive queue too —
         // more than one datagram back-to-back means decode fell behind real
@@ -1135,7 +1144,7 @@ async fn desktop_stream_loop(
         }
     }
 
-    let _ = session.conn.close(0u32.into(), b"bye");
+    let _ = session.conn.close(0, b"bye");
     Ok(())
 }
 
@@ -1187,6 +1196,8 @@ pub struct HostClientInfo {
     pub host_pubkey: Vec<u8>,
     /// `false` when this device is view-only on this host.
     pub can_control: bool,
+    /// Connected from outside this network; `addr` is then only an id.
+    pub via_internet: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1200,6 +1211,7 @@ pub struct HostPairRequest {
     pub proof_verified: bool,
     /// Short form of the device key, e.g. `ab12-cd34-ef56`.
     pub fingerprint: String,
+    pub via_internet: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1215,6 +1227,10 @@ pub struct HostSnapshot {
     pub error: Option<String>,
     pub discoverable: bool,
     pub accepts_connections: bool,
+    /// Whether the owner lets devices outside this network connect.
+    pub internet_access: bool,
+    /// `off`, `connecting`, `online`, or `failed`.
+    pub internet_status: String,
     pub clients: Vec<HostClientInfo>,
     /// Authenticated clients currently receiving this device's media stream.
     pub viewers: Vec<HostClientInfo>,
@@ -1300,6 +1316,8 @@ pub fn host_snapshot() -> HostSnapshot {
             error: s.error,
             discoverable: s.discoverable,
             accepts_connections: s.accepts_connections,
+            internet_access: s.internet_access,
+            internet_status: s.internet_status,
             clients: s
                 .clients
                 .into_iter()
@@ -1308,6 +1326,7 @@ pub fn host_snapshot() -> HostSnapshot {
                     addr: c.addr,
                     host_pubkey: c.pubkey,
                     can_control: c.can_control,
+                    via_internet: c.via_internet,
                 })
                 .collect(),
             viewers: s
@@ -1318,6 +1337,7 @@ pub fn host_snapshot() -> HostSnapshot {
                     addr: c.addr,
                     host_pubkey: c.pubkey,
                     can_control: c.can_control,
+                    via_internet: c.via_internet,
                 })
                 .collect(),
             pending_approval: s.pending_approval.map(|p| HostPairRequest {
@@ -1325,6 +1345,7 @@ pub fn host_snapshot() -> HostSnapshot {
                 client_name: p.client_name,
                 client_addr: p.client_addr,
                 proof_verified: p.proof_verified,
+                via_internet: p.via_internet,
                 fingerprint: p.fingerprint,
             }),
         };
@@ -1340,6 +1361,8 @@ pub fn host_snapshot() -> HostSnapshot {
         error: None,
         discoverable: false,
         accepts_connections: false,
+        internet_access: false,
+        internet_status: "off".into(),
         clients: Vec::new(),
         viewers: Vec::new(),
         pending_approval: None,
@@ -1350,6 +1373,19 @@ pub fn host_snapshot() -> HostSnapshot {
 pub fn host_set_discoverable(on: bool) -> Result<(), String> {
     #[cfg(any(target_os = "windows", target_os = "android", target_os = "macos"))]
     return crate::host::set_discoverable(on);
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
+    {
+        let _ = on;
+        Err("hosting is not supported on this platform".into())
+    }
+}
+
+/// Let devices outside this network connect with the pairing link, or stop
+/// that (which ends their sessions). Off until chosen; remembered.
+#[flutter_rust_bridge::frb(sync)]
+pub fn host_set_internet_access(on: bool) -> Result<(), String> {
+    #[cfg(any(target_os = "windows", target_os = "android", target_os = "macos"))]
+    return crate::host::set_internet_access(on);
     #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
     {
         let _ = on;
