@@ -16,6 +16,7 @@ Read these before changing anything substantial:
 - [docs/WOL.md](docs/WOL.md) — wake/sleep/hibernate host from phone (Wake-on-LAN + power RPC). Plan, not yet implemented.
 - [docs/HDR.md](docs/HDR.md) — HDR10 passthrough plan (10-bit PQ/BT.2020 end to end). Why
   tone-mapping can't fix the washed-out HDR picture, and the staged path that can.
+- [docs/UPDATES.md](docs/UPDATES.md) — desktop self-update (signed manifest, `crates/update`), publishing an update, and what Play/App Store need.
 - [docs/DEBUGGING_CLIENT.md](docs/DEBUGGING_CLIENT.md) — **read this before debugging a
   black/frozen picture.** Diagnosis flow, where the logs actually go, driving the
   app headlessly via Flutter Driver, fixture capture, and which test layer catches what.
@@ -68,6 +69,9 @@ session memory. Concretely:
   `devtools` links them on macOS.
 - stdout of `fakehost`/`streambeam-host` is the raw `sbm1:` payload (scripts
   pipe it); human-facing extras go to stderr.
+- The desktop updater only installs what a key in `crates/update/trusted-keys.txt`
+  signed, and never a version older than or equal to the running one. Don't add
+  an unsigned fallback or a "trust this URL" path.
 - App signing keys ↔ `site/.well-known/assetlinks.json` must match or App Links
   silently stop verifying (release-key entry is still a placeholder).
 

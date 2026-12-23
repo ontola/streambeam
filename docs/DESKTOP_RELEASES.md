@@ -78,6 +78,12 @@ hosting. Successful notarization alone does not verify those experiences.
 Primary references: [Apple packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution),
 [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
+## Self-update
+
+Installed direct-distribution builds (Windows ZIP, macOS Developer ID ZIP)
+update themselves; the **Desktop update release** workflow builds both and
+signs the manifest. See [UPDATES.md](UPDATES.md).
+
 ## Validation boundary
 
 The desktop workflow and scripts are prepared, not a claim of Store acceptance

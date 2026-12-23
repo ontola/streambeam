@@ -48,6 +48,8 @@ jobs:
       - run: cargo test --workspace --locked
       # Warnings remain visible; compilation failures are blocking.
       - run: cargo clippy --workspace --all-targets --locked
+      # The updater's HTTP client and signing tool sit behind features.
+      - run: cargo test -p streambeam-update --features fetch,tool --locked
       # The app's Rust crate is its own workspace: test and lint it too
       # (platform-specific modules are cfg-gated; the shared logic runs here).
       - run: cargo test --manifest-path app/rust/Cargo.toml --locked

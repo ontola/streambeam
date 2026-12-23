@@ -1,0 +1,185 @@
+name: Desktop update release
+
+# Builds the Windows ZIP and the signed, notarized macOS ZIPs for one version,
+# signs the update manifest, and creates a *draft* GitHub release with all of
+# it. Nothing reaches users until a person publishes the draft and puts its
+# stable.json in site/update/ on main (docs/UPDATES.md, "Publishing an update").
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, equal to app/pubspec.yaml without +build (e.g. 0.2.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.44.7'
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  preflight:
+    name: Check version and signing key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      STREAMBEAM_UPDATE_SIGNING_KEY: ${{ secrets.STREAMBEAM_UPDATE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Version matches pubspec
+        run: |
+          pubspec=$(sed -n 's/^version: *\([^+]*\).*/\1/p' app/pubspec.yaml)
+          if [[ "$pubspec" != "$VERSION" ]]; then
+            echo "::error::app/pubspec.yaml has $pubspec, input is $VERSION"; exit 1
+          fi
+      - name: Signing key and trusted keys present
+        run: |
+          if [[ -z "$STREAMBEAM_UPDATE_SIGNING_KEY" ]]; then echo "::error::Missing STREAMBEAM_UPDATE_SIGNING_KEY secret"; exit 1; fi
+          if ! grep -qv '^\s*\(#\|$\)' crates/update/trusted-keys.txt; then
+            echo "::error::crates/update/trusted-keys.txt has no key; shipped apps could never accept this update"; exit 1
+          fi
+
+  windows:
+    name: Windows x64 ZIP
+    needs: preflight
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            app/rust
+      - run: cargo build --release --locked -p streambeam-host -p streambeam-svc --bins
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter test --no-pub
+        working-directory: app
+      - run: flutter build windows --release --no-pub
+        working-directory: app
+        env:
+          CARGOKIT_BUILD_ROOT: ${{ runner.temp }}/sb-rust
+      - shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-windows-x64
+          path: build/desktop/streambeam-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: Signed and notarized macOS ${{ matrix.arch }}
+    needs: preflight
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 80
+    env:
+      MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+      MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+      MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+      APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Require production signing and notarization credentials
+        shell: bash
+        run: |
+          for name in MACOS_SIGN_IDENTITY MACOS_DEVELOPER_ID_P12_BASE64 MACOS_DEVELOPER_ID_P12_PASSWORD APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing $name"; exit 1; fi
+          done
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter test --no-pub
+        working-directory: app
+      - run: scripts/build-macos-local.sh
+      - run: python3 scripts/prepare-macos-signing.py
+      - name: Sign, notarize, staple and verify
+        env:
+          APPLE_NOTARY_KEY_PATH: ${{ runner.temp }}/streambeam-macos-signing/AuthKey.p8
+        run: python3 scripts/package-macos-release.py --app app/build/macos/Build/Products/Release/streambeam.app --output build/macos-distribution
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-macos-${{ matrix.arch }}
+          path: build/macos-distribution/StreamBeam.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove temporary signing material
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/streambeam-macos-signing/signing.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/streambeam-macos-signing"
+
+  draft-release:
+    name: Sign manifest and create draft release
+    needs: [windows, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dl
+      - name: Name packages
+        run: |
+          mkdir -p out
+          cp dl/update-windows-x64/streambeam-windows-x64.zip "out/StreamBeam-$VERSION-windows-x64.zip"
+          cp dl/update-macos-arm64/StreamBeam.zip "out/StreamBeam-$VERSION-macos-arm64.zip"
+          cp dl/update-macos-x86_64/StreamBeam.zip "out/StreamBeam-$VERSION-macos-x86_64.zip"
+      - name: Sign update manifest
+        env:
+          STREAMBEAM_UPDATE_SIGNING_KEY: ${{ secrets.STREAMBEAM_UPDATE_SIGNING_KEY }}
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          cargo run --locked --release -p streambeam-update --features tool --bin streambeam-update-tool -- sign \
+            --version "$VERSION" \
+            --notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" \
+            --asset "windows-x64=out/StreamBeam-$VERSION-windows-x64.zip=$base/StreamBeam-$VERSION-windows-x64.zip" \
+            --asset "macos-arm64=out/StreamBeam-$VERSION-macos-arm64.zip=$base/StreamBeam-$VERSION-macos-arm64.zip" \
+            --asset "macos-x86_64=out/StreamBeam-$VERSION-macos-x86_64.zip=$base/StreamBeam-$VERSION-macos-x86_64.zip" \
+            --out out/stable.json
+          # Must verify against the keys the shipped apps trust, not just the signing key.
+          cargo run --locked --release -p streambeam-update --features tool --bin streambeam-update-tool -- verify out/stable.json
+          (cd out && sha256sum StreamBeam-* stable.json > SHA256SUMS)
+      - name: Create draft release
+        run: |
+          gh release create "$TAG" out/* \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "StreamBeam $VERSION (desktop)" \
+            --notes "Desktop release $VERSION. After publishing this release, copy stable.json to site/update/stable.json on main so installed apps pick it up (docs/UPDATES.md)."
