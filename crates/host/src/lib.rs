@@ -24,6 +24,7 @@ pub mod macos_screen;
 pub mod mock;
 #[cfg(windows)]
 pub mod nvenc;
+mod pacing;
 mod pairing_gate;
 pub mod power;
 pub mod qr;
