@@ -25,7 +25,7 @@ pub fn max_supported_data_shards() -> usize {
     let mut lo = 1usize;
     let mut hi = MAX_DATA_SHARDS;
     while lo < hi {
-        let mid = lo + (hi - lo + 1) / 2;
+        let mid = lo + (hi - lo).div_ceil(2);
         let r = media::parity_count(mid, DEFAULT_FEC_RATIO);
         if fec_params_supported(mid, r) {
             lo = mid;
@@ -41,6 +41,17 @@ pub fn max_supported_data_shards() -> usize {
 pub struct MediaShard {
     pub header: MediaHeader,
     pub payload: Vec<u8>,
+}
+
+impl MediaShard {
+    /// The wire datagram: encoded header followed by the payload, in one
+    /// exactly-sized allocation.
+    pub fn to_datagram(&self) -> Vec<u8> {
+        let mut dg = Vec::with_capacity(media::MEDIA_HEADER_LEN + self.payload.len());
+        dg.extend_from_slice(&self.header.encode());
+        dg.extend_from_slice(&self.payload);
+        dg
+    }
 }
 
 /// Split `frame` into K data + R parity shards, each wrapped in a [`MediaShard`].
@@ -181,7 +192,7 @@ pub fn decode_frame(shards: &[MediaShard]) -> Result<Vec<u8>, ProtoError> {
         });
     }
 
-    if shard_len == 0 || shard_len % 2 != 0 {
+    if shard_len == 0 || !shard_len.is_multiple_of(2) {
         return Err(ProtoError::Invalid {
             field: "shard_len",
             value: shard_len as u64,
@@ -209,58 +220,74 @@ pub fn decode_frame(shards: &[MediaShard]) -> Result<Vec<u8>, ProtoError> {
         });
     }
 
-    let mut originals_map: Vec<(usize, &[u8])> = Vec::new();
-    let mut recoveries: Vec<(usize, &[u8])> = Vec::new();
+    // One pass: index every shard by position, skipping duplicates. A
+    // reassembler normally dedups already, but a duplicate must not be able
+    // to stand in for a missing shard (or trip the RS codec's own
+    // duplicate-index error) on the way here.
+    let mut by_idx: Vec<Option<&[u8]>> = vec![None; k + r];
+    let mut have_data = 0usize;
+    let mut have_total = 0usize;
     for s in shards {
         let idx = usize::from(s.header.shard_index);
-        if s.header.is_parity() {
-            if idx < k {
-                return Err(ProtoError::Invalid {
-                    field: "parity_index",
-                    value: idx as u64,
-                });
-            }
-            recoveries.push((idx - k, &s.payload));
-        } else if idx < k {
-            originals_map.push((idx, &s.payload));
-        } else {
+        if s.header.is_parity() != (idx >= k) {
             return Err(ProtoError::Invalid {
-                field: "data_index",
+                field: if s.header.is_parity() {
+                    "parity_index"
+                } else {
+                    "data_index"
+                },
                 value: idx as u64,
             });
         }
+        let Some(slot) = by_idx.get_mut(idx) else {
+            return Err(ProtoError::Invalid {
+                field: "parity_index",
+                value: idx as u64,
+            });
+        };
+        if slot.is_none() {
+            *slot = Some(&s.payload);
+            have_total += 1;
+            if idx < k {
+                have_data += 1;
+            }
+        }
+    }
+    if have_total < k {
+        return Err(ProtoError::NotEnoughShards {
+            have: have_total,
+            need: k,
+        });
     }
 
-    let have_all_data = (0..k).all(|idx| originals_map.iter().any(|(i, _)| *i == idx));
-
-    let mut frame = if have_all_data {
-        let mut by_idx: Vec<Option<&[u8]>> = vec![None; k];
-        for (idx, data) in &originals_map {
-            by_idx[*idx] = Some(data);
+    let mut frame = Vec::with_capacity(k * shard_len);
+    if have_data == k {
+        // Lossless fast path: the frame is just the data shards in order.
+        for data in by_idx[..k].iter().flatten() {
+            frame.extend_from_slice(data);
         }
-        let mut out = Vec::with_capacity(k * shard_len);
-        for data in by_idx.into_iter().flatten() {
-            out.extend_from_slice(data);
-        }
-        out
     } else {
-        let restored = reed_solomon_simd::decode(k, r, originals_map.clone(), recoveries)?;
-        let mut by_idx: Vec<Option<Vec<u8>>> = vec![None; k];
-        for (idx, data) in originals_map {
-            by_idx[idx] = Some(data.to_vec());
+        let originals = by_idx[..k]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| d.map(|d| (i, d)));
+        let recoveries = by_idx[k..]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| d.map(|d| (i, d)));
+        let mut restored = reed_solomon_simd::decode(k, r, originals, recoveries)?;
+        for (idx, data) in by_idx[..k].iter().enumerate() {
+            match data {
+                Some(d) => frame.extend_from_slice(d),
+                None => frame.extend_from_slice(&restored.remove(&idx).ok_or(
+                    ProtoError::NotEnoughShards {
+                        have: have_total,
+                        need: k,
+                    },
+                )?),
+            }
         }
-        for (idx, data) in restored {
-            by_idx[idx] = Some(data);
-        }
-        let mut out = Vec::with_capacity(k * shard_len);
-        for idx in 0..k {
-            out.extend_from_slice(by_idx[idx].as_deref().ok_or(ProtoError::NotEnoughShards {
-                have: shards.len(),
-                need: k,
-            })?);
-        }
-        out
-    };
+    }
 
     frame.truncate(frame_len);
     Ok(frame)
@@ -308,6 +335,48 @@ mod tests {
     use rand::Rng;
 
     const MTU: usize = 1300;
+
+    #[test]
+    fn datagram_is_header_then_payload() {
+        let shards = encode_video_frame(3, &[1, 2, 3, 4], true, 5, MTU).unwrap();
+        let dg = shards[0].to_datagram();
+        assert_eq!(dg.len(), media::MEDIA_HEADER_LEN + shards[0].payload.len());
+        assert_eq!(MediaHeader::decode(&dg).unwrap(), shards[0].header);
+        assert_eq!(&dg[media::MEDIA_HEADER_LEN..], &shards[0].payload[..]);
+    }
+
+    #[test]
+    fn duplicate_shards_cannot_stand_in_for_missing_ones() {
+        let frame: Vec<u8> = (0..8_000).map(|i| (i % 251) as u8).collect();
+        let shards = encode_video_frame(1, &frame, false, 0, MTU).unwrap();
+        let k = usize::from(shards[0].header.k);
+        // k entries, but shard 0 twice and shard 1 missing.
+        let mut kept: Vec<_> = shards[..k].to_vec();
+        kept[1] = shards[0].clone();
+        assert!(matches!(
+            decode_frame(&kept),
+            Err(ProtoError::NotEnoughShards { .. })
+        ));
+        // A duplicate next to a full set is harmless.
+        kept[1] = shards[1].clone();
+        kept.push(shards[0].clone());
+        assert_eq!(decode_frame(&kept).unwrap(), frame);
+    }
+
+    #[test]
+    fn shuffled_shards_with_loss_still_decode() {
+        // The first r data shards lost and recovered from parity, with the
+        // input in reverse order: decode must index by shard_index, not by
+        // position in the slice.
+        let frame: Vec<u8> = (0..6_000).map(|i| (i * 7 % 251) as u8).collect();
+        let shards = encode_video_frame(9, &frame, false, 0, MTU).unwrap();
+        let k = usize::from(shards[0].header.k);
+        let r = usize::from(shards[0].header.r);
+        let mut kept: Vec<_> = shards[r..].to_vec();
+        kept.reverse();
+        assert_eq!(kept.len(), k);
+        assert_eq!(decode_frame(&kept).unwrap(), frame);
+    }
 
     #[test]
     fn roundtrip_no_loss() {
