@@ -1,4 +1,7 @@
 //! Shared helpers for devtools integration tests.
+//!
+//! Every test file includes this module and uses a different part of it.
+#![allow(dead_code)]
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;

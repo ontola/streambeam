@@ -92,14 +92,12 @@ async fn run(
 
         let header = MediaHeader::decode(&datagram)?;
         if header.channel == CHANNEL_AUDIO {
-            if let Some(audio) = audio.as_mut() {
-                if datagram.len() > MEDIA_HEADER_LEN {
-                    if let Err(e) = audio.push_opus(&datagram[MEDIA_HEADER_LEN..]) {
-                        if e.kind() != std::io::ErrorKind::BrokenPipe {
-                            return Err(e.into());
-                        }
-                    }
-                }
+            if let Some(audio) = audio.as_mut()
+                && datagram.len() > MEDIA_HEADER_LEN
+                && let Err(e) = audio.push_opus(&datagram[MEDIA_HEADER_LEN..])
+                && e.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                return Err(e.into());
             }
             continue;
         }
@@ -113,7 +111,7 @@ async fn run(
                 return Err(e.into());
             }
             frames += 1;
-            if frames == 1 || frames % 30 == 0 {
+            if frames == 1 || frames.is_multiple_of(30) {
                 eprintln!("playing frame {frames} ({} bytes)", frame.len());
             }
         }

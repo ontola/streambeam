@@ -76,11 +76,6 @@ impl VideoCatalog {
         self.frames.len()
     }
 
-    pub fn frame_at(&self, index: usize) -> (&AccessUnit, u64) {
-        let i = index % self.frames.len();
-        (&self.frames[i], self.digests[i])
-    }
-
     pub fn previous_keyframe_index(&self, from: usize) -> usize {
         let n = self.frames.len();
         let from = from.min(n.saturating_sub(1));

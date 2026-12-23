@@ -7,7 +7,9 @@ use std::sync::{LazyLock, Mutex};
 use streambeam_proto::input::{InputEvent, TouchContact};
 
 const MAX_PENDING: usize = 64;
-static FRAMES: LazyLock<Mutex<VecDeque<(Vec<TouchContact>, u16, u16)>>> =
+/// One touch frame: its contacts and the surface size they are relative to.
+type TouchFrame = (Vec<TouchContact>, u16, u16);
+static FRAMES: LazyLock<Mutex<VecDeque<TouchFrame>>> =
     LazyLock::new(|| Mutex::new(VecDeque::new()));
 static KEYS: LazyLock<Mutex<VecDeque<(u16, bool)>>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
 static ENABLED: AtomicBool = AtomicBool::new(false);
