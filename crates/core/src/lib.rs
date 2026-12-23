@@ -1,6 +1,7 @@
 //! Client session logic: frame reassembly, stats (IDR policy lands in M1 follow-ups).
 
 pub mod annex_b;
+pub mod datagrams;
 pub mod frame_gate;
 pub mod frame_order;
 pub mod obu;

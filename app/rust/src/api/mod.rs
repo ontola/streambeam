@@ -912,39 +912,43 @@ async fn desktop_stream_loop(
     let mut gate = streambeam_core::FrameGate::new(session.fps);
     let mut last_stats_log = std::time::Instant::now();
     loop {
-        let first =
-            match tokio::time::timeout(Duration::from_secs(10), session.conn.read_datagram()).await
-            {
-                Ok(Ok(datagram)) => datagram,
-                Ok(Err(_)) if crate::playback::remote_stop_requested() => break,
-                Ok(Err(e)) => return Err(e.to_string()),
-                Err(_) => return Err("timed out waiting for media".to_string()),
-            };
-        crate::playback::note_network_rtt(session.conn.stats().path.rtt);
-
-        // Greedily grab anything already sitting in the receive queue too —
-        // more than one datagram back-to-back means decode fell behind real
-        // time since the last iteration (same reasoning as Android's batch
-        // read in `play.rs`).
-        let mut batch = vec![first];
-        while let Ok(Ok(next)) =
-            tokio::time::timeout(Duration::from_millis(2), session.conn.read_datagram()).await
+        // Wait for the first datagram, then take only what is already
+        // queued: see `streambeam_core::datagrams::read_batch`.
+        let batch = match streambeam_core::datagrams::read_batch(
+            &session.conn,
+            Duration::from_secs(10),
+            256,
+        )
+        .await
         {
-            batch.push(next);
-        }
+            Ok(batch) if batch.is_empty() => {
+                return Err("timed out waiting for media".to_string());
+            }
+            Ok(batch) => batch,
+            Err(_) if crate::playback::remote_stop_requested() => break,
+            Err(e) => return Err(e.to_string()),
+        };
+        crate::playback::note_network_rtt(session.conn.stats().path.rtt);
 
         let mut completions: Vec<(bool, Vec<u8>)> = Vec::new();
         for datagram in batch {
             crate::playback::note_bytes_received(datagram.len() as u64);
-            let header = MediaHeader::decode(&datagram).map_err(|e| e.to_string())?;
+            // One malformed datagram or undecodable frame must not end the
+            // session (the Android loop already logs and carries on): the
+            // reassembler counts the frame as lost and recovery follows.
+            let Ok(header) = MediaHeader::decode(&datagram) else {
+                continue;
+            };
             if header.channel != CHANNEL_VIDEO {
                 if header.channel == CHANNEL_AUDIO && datagram.len() > MEDIA_HEADER_LEN {
                     audio.push(&datagram[MEDIA_HEADER_LEN..]);
                 }
                 continue;
             }
-            if let Some((_id, frame)) = asm.push_datagram(&datagram).map_err(|e| e.to_string())? {
-                completions.push((header.is_keyframe(), frame));
+            match asm.push_datagram(&datagram) {
+                Ok(Some((_id, frame))) => completions.push((header.is_keyframe(), frame)),
+                Ok(None) => {}
+                Err(e) => eprintln!("desktop stream: dropped a frame: {e}"),
             }
         }
 
