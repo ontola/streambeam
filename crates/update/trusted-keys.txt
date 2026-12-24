@@ -4,3 +4,4 @@
 #   cargo run -p streambeam-update --features tool --bin streambeam-update-tool -- keygen update-key.txt
 # See docs/UPDATES.md. To rotate: add the new key, ship a release, sign with
 # both for a while, then remove the old one.
+45A1HjCsL8GcEWfh2xJ7aZMp5dqyq7dRhvdD0v3MUtI=  # StreamBeam update key 1, made 2026-12-24, master copy in Proton Pass
