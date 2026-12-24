@@ -34,6 +34,10 @@ mod service_win;
 /// copy instead of an elevated stop/copy/start.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod staging;
+/// Whether a binary is safe to run as SYSTEM. The decision is pure and tested
+/// everywhere; only reading the ACL is Windows-specific.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod trust;
 
 #[cfg(windows)]
 fn main() {
@@ -49,7 +53,7 @@ fn main() {
                 .position(|a| a == "--worker")
                 .and_then(|i| args.get(i + 1))
                 .cloned();
-            service_win::install(worker)
+            service_win::install(worker, allow_user_writable(&args))
         }
         "uninstall" => service_win::uninstall(),
         "start" => service_win::start(),
@@ -63,9 +67,11 @@ fn main() {
                 .and_then(|i| args.get(i + 1))
                 .cloned();
             // Runs elevated-as-the-user, so it can record the user's data dir
-            // for the SYSTEM worker to share (identity + pairings).
-            service_win::record_worker_data_dir_pub();
-            service_win::install(worker).and_then(|()| service_win::start())
+            // for the SYSTEM worker to share (identity + pairings), in the
+            // service's admin-only registry key (which `install` creates).
+            service_win::install(worker, allow_user_writable(&args))
+                .and_then(|()| service_win::record_worker_data_dir())
+                .and_then(|()| service_win::start())
         }
         "disable" => service_win::disable(),
         // Non-elevated status query (the app polls this to render the toggle);
@@ -79,15 +85,26 @@ fn main() {
             eprintln!(
                 "streambeam-svc: unknown command {other:?}\n\
                  usage: streambeam-svc \
-                 <install|uninstall|start|stop|allow-user-control|run> [--worker <path>]"
+                 <install|uninstall|start|stop|allow-user-control|run> [--worker <path>] \
+                 [--allow-user-writable]"
             );
             std::process::exit(2);
         }
     };
     if let Err(e) = result {
         eprintln!("streambeam-svc {cmd} failed: {e}");
+        if e.is::<service_win::UntrustedLocation>() {
+            std::process::exit(service_win::UNTRUSTED_LOCATION_EXIT);
+        }
         std::process::exit(1);
     }
+}
+
+/// Development-machine opt-out of the "only admins can write the binaries"
+/// rule (see `trust`). Recorded at install in the admin-only service key.
+#[cfg(windows)]
+fn allow_user_writable(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--allow-user-writable")
 }
 
 #[cfg(not(windows))]

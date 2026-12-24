@@ -144,9 +144,12 @@ If capture goes black specifically on the secure desktop (some GPUs/drivers
 refuse DXGI Duplication there), that's the known phase-3 item: add the WinRT
 `Windows.Graphics.Capture` fallback.
 
-## Updating the worker (no elevation)
+## Updating the worker
 
-Drop the new binary beside the old one as `streambeam-host.new.exe`. The
+Since 2026-12-21 the service only runs binaries in a folder that ordinary
+users cannot change (see Security below), so staging there needs an elevated
+copy unless the service was installed with `--allow-user-writable`. Drop the
+new binary beside the old one as `streambeam-host.new.exe`. The
 running service rotates it into place and restarts the worker within a tick:
 
 ```
@@ -171,10 +174,28 @@ Updating **`streambeam-svc.exe` itself** still needs an elevated `stop`/`start`
 elevated part can be just those two commands.
 
 Security: a service that runs a binary any non-admin can replace is a
-privilege-escalation path to SYSTEM. That is a property of the worker directory
-— equally true of the plain `streambeam-host.exe` the service already launches
-— so a packaged install must put the worker somewhere only administrators can
-write, and ideally check a signature before swapping.
+privilege-escalation path to SYSTEM. Since 2026-12-21 this is enforced, not
+just documented (`crates/svc/src/trust.rs`):
+
+- `install` refuses (exit code 3, which the app explains) when
+  `streambeam-svc.exe`, `streambeam-host.exe` or any folder above them can be
+  written by, or is owned by, anyone but SYSTEM, Administrators or
+  TrustedInstaller. `C:\Program Files\StreamBeam` passes; a ZIP extracted
+  into Downloads does not.
+- The supervisor repeats the check before every worker launch and before it
+  picks up a staged `*.new.exe`.
+- A development box can opt out with `streambeam-svc install
+  --allow-user-writable` (elevated). The choice is stored as
+  `AllowUserWritableWorker` in the service's own registry key.
+- The worker's data dir (shared identity and `paired.json`) is stored as
+  `WorkerDataDir` in `HKLM\SYSTEM\CurrentControlSet\Services\StreamBeamHost\Parameters`,
+  which only administrators can write. The old
+  `C:\ProgramData\streambeam\worker.cfg` is ignored, because any user may
+  create folders under ProgramData. **Existing installs: run
+  `streambeam-svc enable` once more (elevated)**, or the SYSTEM worker falls
+  back to its own identity and devices have to pair again.
+
+A signature check before swapping is still a good next step.
 
 ## Relationship to other docs
 

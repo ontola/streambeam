@@ -9,6 +9,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'main.dart';
 import 'src/rust/api.dart';
+import 'stream_player.dart' show clipboardSyncText, readClipboardSync;
 import 'ui.dart';
 
 const _logoAsset = 'assets/streambeam-logo.svg';
@@ -474,10 +475,7 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: const Text('Pair with this device?'),
-        content: Text(
-          '${req.clientName} at ${req.clientAddr} wants to pair.\n\n'
-          'This is a one-time approval. Once paired, this device can start future beams without asking again.',
-        ),
+        content: Text(pairingPromptText(req)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -872,6 +870,21 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
                       }
                     : null,
               ),
+              const Divider(height: 1),
+              SwitchListTile(
+                secondary: const Icon(Icons.content_paste),
+                title: const Text('Share clipboard'),
+                subtitle: const Text(clipboardSyncText),
+                value: readClipboardSync(),
+                onChanged: (on) {
+                  try {
+                    setClipboardSyncEnabled(on_: on);
+                  } catch (e) {
+                    _setStatus(e.toString(), error: true);
+                  }
+                  setState(() {});
+                },
+              ),
               if (_secureDesktop != 'unsupported') ...[
                 const Divider(height: 1),
                 SwitchListTile(
@@ -1009,11 +1022,22 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
         (c) => DeviceTile(
           icon: Icons.smartphone,
           title: c.name,
-          subtitle: c.addr,
+          subtitle: c.canControl ? c.addr : '${c.addr} · view only',
           active: true,
           trailing: Wrap(
             spacing: 4,
             children: [
+              TextButton(
+                onPressed: () {
+                  try {
+                    hostSetClientControl(addr: c.addr, allow: !c.canControl);
+                    _refresh();
+                  } catch (e) {
+                    _setStatus(e.toString(), error: true);
+                  }
+                },
+                child: Text(c.canControl ? 'View only' : 'Allow control'),
+              ),
               TextButton(
                 onPressed: () {
                   try {
@@ -1370,4 +1394,22 @@ Future<String> streambeamDataDir() async {
   }
   final dir = await getApplicationDocumentsDirectory();
   return dir.path;
+}
+
+/// Body of the pairing prompt. The device name is self-reported, so the
+/// prompt also says whether the device scanned this host's QR code and shows
+/// a short key fingerprint to tell look-alike names apart.
+@visibleForTesting
+String pairingPromptText(HostPairRequest req) {
+  final origin = req.proofVerified
+      ? 'It scanned the QR code shown on this device.'
+      : 'Warning: it did NOT scan your QR code. It found this device on the '
+            'network, and anyone on the same network can send this request '
+            'under any name. Only pair if you just tried to connect from that '
+            'device yourself.';
+  return '"${req.clientName}" at ${req.clientAddr} wants to pair.\n'
+      'Device key: ${req.fingerprint}\n\n'
+      '$origin\n\n'
+      'Once paired, this device can see and control this screen without '
+      'asking again.';
 }

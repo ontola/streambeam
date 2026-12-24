@@ -20,9 +20,14 @@ static NETWORK_RTT_US: AtomicU64 = AtomicU64::new(0);
 static SESSION: Mutex<Option<SessionInfo>> = Mutex::new(None);
 static DISPLAYS: Mutex<Vec<DisplayInfo>> = Mutex::new(Vec::new());
 static REMOTE_CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
+/// Latest rumble command per pad from the host (`low`, `high`), drained by
+/// the UI. Rumble is a level, not an event, so only the newest per pad counts.
+static RUMBLE: Mutex<[Option<(u16, u16)>; 4]> = Mutex::new([None; 4]);
 const NO_DISPLAY: u32 = u32::MAX;
 static REQUESTED_DISPLAY: AtomicU32 = AtomicU32::new(NO_DISPLAY);
 static HOST_ACCEPTS_TOUCH: AtomicU32 = AtomicU32::new(0);
+/// 1 while the host lets this device control it, 0 when it made us view-only.
+static CAN_CONTROL: AtomicU32 = AtomicU32::new(1);
 static REMOTE_STOP_REQUESTED: AtomicU32 = AtomicU32::new(0);
 /// Pending `RequestPower` from the UI: 0 = none, 1 = sleep, 2 = hibernate.
 /// Polled by the platform stream loops, which own the control send stream.
@@ -124,6 +129,30 @@ pub fn set_host_accepts_touch(accepts: bool) {
     HOST_ACCEPTS_TOUCH.store(u32::from(accepts), Ordering::Relaxed);
 }
 
+pub fn push_rumble(pad: u8, low: u16, high: u16) {
+    if let Some(slot) = RUMBLE.lock().unwrap().get_mut(usize::from(pad)) {
+        *slot = Some((low, high));
+    }
+}
+
+/// Pending rumble levels as `(pad, low, high)`, oldest state discarded.
+pub fn take_rumble() -> Vec<(u8, u16, u16)> {
+    let mut pads = RUMBLE.lock().unwrap();
+    pads.iter_mut()
+        .enumerate()
+        .filter_map(|(pad, slot)| slot.take().map(|(l, h)| (pad as u8, l, h)))
+        .collect()
+}
+
+pub fn set_can_control(allowed: bool) {
+    CAN_CONTROL.store(u32::from(allowed), Ordering::Relaxed);
+}
+
+/// `false` when the host owner made this device view-only.
+pub fn can_control() -> bool {
+    CAN_CONTROL.load(Ordering::Relaxed) != 0
+}
+
 pub fn host_accepts_touch() -> bool {
     HOST_ACCEPTS_TOUCH.load(Ordering::Relaxed) != 0
 }
@@ -157,6 +186,8 @@ pub async fn receive_control(mut recv: quinn::RecvStream, conn: quinn::Connectio
     while let Ok(message) = streambeam_net::read_msg::<HostMsg>(&mut recv, &mut buf).await {
         match message {
             HostMsg::ClipboardText { text } => receive_remote_clipboard(text),
+            HostMsg::ControlChanged { can_control } => set_can_control(can_control),
+            HostMsg::Rumble { pad, low, high } => push_rumble(pad, low, high),
             HostMsg::WakeInfo { mac, broadcast } => {
                 // Cache Wake-on-LAN facts on the saved host so the app can
                 // wake this machine later while it's unreachable. The saved
@@ -241,4 +272,19 @@ pub fn bytes_received() -> u64 {
 
 pub fn network_rtt_us() -> u64 {
     NETWORK_RTT_US.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rumble_keeps_only_the_newest_level_per_pad() {
+        push_rumble(0, 100, 200);
+        push_rumble(0, 0, 0);
+        push_rumble(2, 65535, 1);
+        push_rumble(9, 1, 1); // out of range: ignored
+        assert_eq!(take_rumble(), vec![(0, 0, 0), (2, 65535, 1)]);
+        assert!(take_rumble().is_empty());
+    }
 }

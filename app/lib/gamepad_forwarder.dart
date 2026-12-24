@@ -46,6 +46,7 @@ class GamepadForwarder extends StatefulWidget {
 
 class _GamepadForwarderState extends State<GamepadForwarder> {
   static const _channel = EventChannel('streambeam/gamepad');
+  static const _rumbleChannel = MethodChannel('streambeam/gamepad_rumble');
   static const _heartbeat = Duration(milliseconds: 50);
 
   StreamSubscription<dynamic>? _sub;
@@ -150,8 +151,34 @@ class _GamepadForwarderState extends State<GamepadForwarder> {
 
   void _sendHeartbeats() {
     if (!widget.enabled || _states.isEmpty) return;
+    _applyRumble();
     for (final id in _states.keys) {
       _sendState(id);
+    }
+  }
+
+  /// Forward the host game's rumble to the physical pad in that slot.
+  void _applyRumble() {
+    List<RumbleCommand> pending;
+    try {
+      pending = takeRumble();
+    } catch (_) {
+      return;
+    }
+    for (final cmd in pending) {
+      final entry = _deviceToSlot.entries
+          .where((e) => e.value == cmd.pad)
+          .firstOrNull;
+      if (entry == null) continue;
+      unawaited(
+        _rumbleChannel
+            .invokeMethod<void>('rumble', {
+              'gamepadId': entry.key,
+              'low': cmd.low / 65535.0,
+              'high': cmd.high / 65535.0,
+            })
+            .catchError((_) {}),
+      );
     }
   }
 

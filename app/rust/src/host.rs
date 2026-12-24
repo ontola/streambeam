@@ -35,6 +35,8 @@ struct PendingApproval {
     id: u64,
     client_name: String,
     client_addr: String,
+    proof_verified: bool,
+    fingerprint: String,
     respond: tokio::sync::oneshot::Sender<bool>,
 }
 
@@ -43,13 +45,20 @@ pub struct HostClientInfo {
     pub name: String,
     pub addr: String,
     pub pubkey: Vec<u8>,
+    pub can_control: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct HostPairRequest {
     pub id: u64,
+    /// Self-reported by the device; anyone can pick any name.
     pub client_name: String,
     pub client_addr: String,
+    /// The device scanned this host's current QR code. `false` means it only
+    /// found the host on the network, so the prompt must warn about that.
+    pub proof_verified: bool,
+    /// Short form of the device key, e.g. `ab12-cd34-ef56`.
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +201,8 @@ pub fn start(
                         id,
                         client_name: req.client_name,
                         client_addr: req.client_addr.to_string(),
+                        proof_verified: req.proof_verified,
+                        fingerprint: req.fingerprint,
                         respond: req.respond,
                     });
                 }
@@ -273,6 +284,7 @@ pub fn snapshot() -> HostSnapshot {
         .clients()
         .into_iter()
         .map(|c| HostClientInfo {
+            can_control: c.can_control(),
             name: c.name,
             addr: c.addr.to_string(),
             pubkey: c.pubkey.to_vec(),
@@ -283,6 +295,7 @@ pub fn snapshot() -> HostSnapshot {
         .viewers()
         .into_iter()
         .map(|c| HostClientInfo {
+            can_control: c.can_control(),
             name: c.name,
             addr: c.addr.to_string(),
             pubkey: c.pubkey.to_vec(),
@@ -315,6 +328,8 @@ pub fn snapshot() -> HostSnapshot {
                 id: p.id,
                 client_name: p.client_name.clone(),
                 client_addr: p.client_addr.clone(),
+                proof_verified: p.proof_verified,
+                fingerprint: p.fingerprint.clone(),
             }),
     }
 }
@@ -330,6 +345,11 @@ pub fn set_accepts_connections(on: bool) -> Result<(), String> {
 pub fn disconnect_client(addr: &str) -> Result<bool, String> {
     let addr: SocketAddr = addr.parse().map_err(|e| format!("invalid address: {e}"))?;
     with_controls(|c| c.disconnect(addr))
+}
+
+pub fn set_client_control(addr: &str, allow: bool) -> Result<bool, String> {
+    let addr: SocketAddr = addr.parse().map_err(|e| format!("invalid address: {e}"))?;
+    with_controls(|c| c.set_can_control(addr, allow))
 }
 
 pub fn forget_client(addr: &str) -> Result<bool, String> {

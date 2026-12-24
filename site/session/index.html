@@ -92,6 +92,9 @@
 
 <script>
   var frag = decodeURIComponent(location.hash.slice(1));
+  // The pairing code is a one-time secret: keep it out of browser history,
+  // synced tabs and anything that later reads location.href.
+  if (location.hash) history.replaceState(null, '', location.pathname);
   var valid = /^sbm1:[A-Za-z0-9_-]{32,}$/.test(frag);
   document.getElementById(valid ? 'ready' : 'empty').hidden = false;
 

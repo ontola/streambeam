@@ -55,3 +55,20 @@ fn unknown_key_rejected() {
     assert!(!status2.success(), "unknown client should be rejected");
     let _ = child.kill();
 }
+
+/// A host from before version negotiation accepts only an exact v6 `Hello`;
+/// a newer client must fall back to v6 instead of failing to pair.
+#[test]
+fn new_client_pairs_with_a_pre_negotiation_v6_host() {
+    let (mut child, payload) =
+        common::spawn_fakehost_with_env(&[("STREAMBEAM_FAKEHOST_PROTO", "6")]);
+    let status = Command::new(bin("devclient"))
+        .arg(&payload)
+        .arg("--frames")
+        .arg("5")
+        .arg("--no-verify")
+        .status()
+        .expect("run devclient");
+    assert!(status.success(), "devclient should fall back to v6");
+    let _ = child.kill();
+}

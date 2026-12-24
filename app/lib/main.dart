@@ -491,11 +491,14 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     if (lower.contains('missing sbm1') || lower.contains('invalid base64')) {
       return 'That is not a valid pairing code. Use sbm1: from streambeam-host on your PC, or scan the QR.';
     }
-    if (lower.contains('expired')) {
-      return 'Pairing code expired. Restart streambeam-host on your PC and scan the new QR.';
+    if (lower.contains('expired') || lower.contains('already used')) {
+      return 'That pairing code is no longer valid. The host shows a new QR code: scan that one.';
     }
     if (lower.contains('errorunknown') || lower.contains('video decoder')) {
       return m;
+    }
+    if (lower.contains('superseded')) {
+      return 'Another device took over this stream.';
     }
     if (lower.contains('pair rejected')) {
       // Already specific (the host's own stated reason) — don't flatten it.
@@ -814,6 +817,13 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshClipboard() async {
+    if (!readClipboardSync()) {
+      // Discard anything the other side pushed, so turning sync on later
+      // doesn't apply stale text, and never read or send our own clipboard.
+      takeRemoteClipboard();
+      hostTakeRemoteClipboard();
+      return;
+    }
     final remote = takeRemoteClipboard() ?? hostTakeRemoteClipboard();
     if (remote != null && remote != _lastSyncedClipboard) {
       _lastSyncedClipboard = remote;

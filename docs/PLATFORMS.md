@@ -36,7 +36,7 @@ A successful video stream alone does not establish that remote input works. Vali
 |---|---|---|
 | macOS | ScreenCaptureKit → Opus implemented; live validation pending | Opus → AVAudioSourceNode implemented; live validation pending |
 | Android | Not implemented; screen sharing is video-only | Opus → AAudio implemented; broader live validation pending |
-| Windows | WASAPI capture pending | WASAPI playback pending |
+| Windows | WASAPI loopback → Opus implemented; live validation pending | Opus → WASAPI render implemented; live validation pending |
 | iOS / iPadOS | Not available | Opus → shared Rust PCM ring → AVAudioEngine implemented. Simulator engine startup and PCM conversion pass; audible real-device playback remains unverified. |
 | Linux | Not implemented | Not implemented |
 | Browser | Not available | Optional Opus → WebCodecs/Web Audio after a user click; fixture PCM verified, physical audibility and A/V sync pending |

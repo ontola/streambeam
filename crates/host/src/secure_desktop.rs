@@ -117,6 +117,14 @@ pub fn set_enabled(enable: bool) -> Result<(), String> {
         let _ = CloseHandle(info.hProcess);
         if ok {
             Ok(())
+        } else if code == 3 {
+            // streambeam-svc's UNTRUSTED_LOCATION_EXIT.
+            Err(
+                "To run behind the login screen, StreamBeam must be installed in a folder \
+                 only administrators can change, such as C:\\Program Files. Move the \
+                 StreamBeam folder there and try again."
+                    .into(),
+            )
         } else {
             Err(format!("streambeam-svc exited with code {code}"))
         }
