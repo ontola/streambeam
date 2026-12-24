@@ -19,6 +19,8 @@ import 'hdr_probe.dart';
 import 'hdr_status.dart';
 import 'host_discovery.dart';
 import 'decode_watchdog.dart';
+import 'error_reporting.dart';
+import 'feedback.dart';
 import 'pairing_help.dart';
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
@@ -88,6 +90,7 @@ Widget _appBarTitle() => Row(
 );
 
 List<Widget> _appBarActions() => [
+  const FeedbackButton(),
   TextButton.icon(
     onPressed: openGithubRepo,
     icon: const Icon(Icons.open_in_new, size: 18),
@@ -175,6 +178,7 @@ void showErrorToast(String message) {
   // ('_scaffolds.isNotEmpty') and the assertion replaces the only copy of the
   // real error, leaving "the stream ended" with no reason anywhere.
   debugPrint('StreamBeam error: $text');
+  ErrorReporting.instance.reportShownError(text);
   final messenger = streamBeamMessengerKey.currentState;
   if (messenger == null) {
     WidgetsBinding.instance.addPostFrameCallback((_) => showErrorToast(text));
@@ -292,6 +296,8 @@ Future<void> main() async {
   // The bridge schedules this on Rust’s worker pool. Storage must be ready
   // before the home screen reads pairing data or starts the local host.
   await setAppDataDir(dir: dir);
+  // Crash reports are opt-in; this also makes the feedback button work.
+  await ErrorReporting.instance.init(dir);
   await _applyDeviceName();
   if (Platform.isAndroid) {
     // Keep the system nav (back/home) visible; the fullscreen player goes
@@ -320,6 +326,7 @@ Future<void> _applyDeviceName() async {
     name = Platform.localHostname.replaceFirst(RegExp(r'\.local$'), '');
   }
   if (name != null && name.trim().isNotEmpty) {
+    ErrorReporting.instance.addSensitive(name);
     await setDeviceName(name: name.trim());
   }
 }
