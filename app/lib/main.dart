@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 
+import 'auto_update.dart';
 import 'beam_page.dart';
 import 'hdr_probe.dart';
 import 'hdr_status.dart';
@@ -302,6 +303,7 @@ Future<void> main() async {
     );
   }
   runApp(const StreamBeamApp());
+  unawaited(startAutoUpdate());
 }
 
 /// Tell the Rust core this device's name so peers see it instead of a generic
@@ -339,7 +341,10 @@ class StreamBeamApp extends StatelessWidget {
         final colors = Theme.of(context).colorScheme;
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: _systemUiStyle(colors),
-          child: child ?? const SizedBox.shrink(),
+          child: UpdateBarHost(
+            streaming: appImmersive,
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
       },
       home: const AppShell(),

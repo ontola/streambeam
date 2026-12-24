@@ -10,6 +10,8 @@ license.workspace = true
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]
+# Verify and install signed app updates (`apply-update`); no HTTP client.
+streambeam-update = { path = "../update" }
 windows-service = "0.7"
 windows = { version = "0.61", features = [
     "Win32_Foundation",

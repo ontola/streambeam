@@ -20,6 +20,9 @@
 //!                                              without elevation (install
 //!                                              does this too)
 //!   streambeam-svc run                          SCM entry point (not for humans)
+//!   streambeam-svc apply-update ...             install a signed app update
+//!                                              (elevated; docs/UPDATES.md)
+//!   streambeam-svc relaunch --wait-pid N <exe>  start the app after an update
 //!
 //! Updating the worker needs none of these, and no elevation: drop the new
 //! binary beside the old one as `streambeam-host.new.exe` and the running
@@ -27,6 +30,8 @@
 
 #[cfg(windows)]
 mod service_win;
+#[cfg(windows)]
+mod update_cmd;
 
 /// Worker-binary staging (see the module docs). Pure file shuffling, so it is
 /// compiled — and tested — on every platform rather than only on the Windows
@@ -81,11 +86,14 @@ fn main() {
             Ok(())
         }
         "run" => service_win::run_from_scm(),
+        // Desktop self-update (docs/UPDATES.md). Both exit by themselves.
+        "apply-update" => update_cmd::apply_update(&args),
+        "relaunch" => update_cmd::relaunch(&args),
         other => {
             eprintln!(
                 "streambeam-svc: unknown command {other:?}\n\
                  usage: streambeam-svc \
-                 <install|uninstall|start|stop|allow-user-control|run> [--worker <path>] \
+                 <install|uninstall|start|stop|allow-user-control|run|apply-update|relaunch> [--worker <path>] \
                  [--allow-user-writable]"
             );
             std::process::exit(2);

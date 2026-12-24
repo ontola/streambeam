@@ -3,6 +3,7 @@
 import base64
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 
@@ -10,9 +11,6 @@ assert os.environ.get("GITHUB_ACTIONS") == "true", "Use only on an ephemeral Git
 os.umask(0o077)
 out = Path(os.environ["RUNNER_TEMP"]) / "streambeam-macos-signing"
 out.mkdir(exist_ok=False)
-identity = os.environ["MACOS_SIGN_IDENTITY"]
-assert identity.startswith("Developer ID Application: "), "Developer ID Application identity required"
-assert not any(c in identity for c in "\r\n"), "Invalid signing identity"
 p12 = out / "distribution.p12"
 p12.write_bytes(base64.b64decode(os.environ["MACOS_DEVELOPER_ID_P12_BASE64"], validate=True))
 key = out / "AuthKey.p8"
@@ -34,4 +32,17 @@ run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k"
 keychains = subprocess.check_output(["security", "list-keychains", "-d", "user"], text=True)
 existing = [line.strip().strip('"') for line in keychains.splitlines()]
 run("security", "list-keychains", "-d", "user", "-s", str(keychain), *existing)
+# Without an explicit MACOS_SIGN_IDENTITY, use the one the certificate names, and
+# hand it to the following steps.
+identity = os.environ.get("MACOS_SIGN_IDENTITY", "")
+if not identity:
+    listed = subprocess.check_output(
+        ["security", "find-identity", "-v", "-p", "codesigning", str(keychain)], text=True)
+    names = set(re.findall(r'"(Developer ID Application: [^"\r\n]+)"', listed))
+    assert len(names) == 1, "Expected exactly one valid Developer ID Application identity"
+    identity = names.pop()
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        env.write(f"MACOS_SIGN_IDENTITY={identity}\n")
+assert identity.startswith("Developer ID Application: "), "Developer ID Application identity required"
+assert not any(c in identity for c in "\r\n"), "Invalid signing identity"
 print("Imported Developer ID signing credentials into the temporary CI keychain")
