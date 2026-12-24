@@ -88,7 +88,8 @@ feature, signing tool behind `tool`), `crates/svc/src/update_cmd.rs`
    the first release with the key has to be installed by hand once.
 3. macOS: the Developer ID and notarization secrets from
    [DESKTOP_RELEASES.md](DESKTOP_RELEASES.md). Without them the release
-   workflow stops.
+   workflow stops unless `macos` is unticked. The signing identity's name is
+   read from the certificate, so `MACOS_SIGN_IDENTITY` is not needed here.
 4. Windows: install to `C:\Program Files\StreamBeam` (needed for the secure
    desktop service anyway). A folder the user can write also works and needs
    no UAC prompt as long as the service is not installed.

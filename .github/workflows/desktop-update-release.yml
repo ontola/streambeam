@@ -99,7 +99,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 80
     env:
-      MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
       MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
       MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
       APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
@@ -110,7 +109,7 @@ jobs:
       - name: Require production signing and notarization credentials
         shell: bash
         run: |
-          for name in MACOS_SIGN_IDENTITY MACOS_DEVELOPER_ID_P12_BASE64 MACOS_DEVELOPER_ID_P12_PASSWORD APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+          for name in MACOS_DEVELOPER_ID_P12_BASE64 MACOS_DEVELOPER_ID_P12_PASSWORD APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
             if [[ -z "${!name}" ]]; then echo "::error::Missing $name"; exit 1; fi
           done
       - uses: dtolnay/rust-toolchain@1.95.0
