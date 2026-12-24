@@ -96,7 +96,9 @@ feature, signing tool behind `tool`), `crates/svc/src/update_cmd.rs`
 ### Publishing an update
 
 1. Bump `version:` in `app/pubspec.yaml` and merge.
-2. Run the **Desktop update release** workflow with that version. It builds
+2. Run the **Desktop update release** workflow with that version (untick
+   `macos` to release Windows only while the Apple secrets are missing; Macs
+   then simply see no newer package). It builds
    the Windows ZIP and both notarized macOS ZIPs, signs `stable.json` and
    creates a **draft** release `v<version>` with all files and `SHA256SUMS`.
 3. Check the draft, then publish it (the package URLs in the manifest only

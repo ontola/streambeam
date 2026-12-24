@@ -12,6 +12,11 @@ on:
         description: Version to release, equal to app/pubspec.yaml without +build (e.g. 0.2.0)
         required: true
         type: string
+      macos:
+        description: Include the macOS packages (needs the Developer ID and notarization secrets)
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -82,6 +87,7 @@ jobs:
   macos:
     name: Signed and notarized macOS ${{ matrix.arch }}
     needs: preflight
+    if: inputs.macos
     strategy:
       fail-fast: true
       matrix:
@@ -142,6 +148,8 @@ jobs:
   draft-release:
     name: Sign manifest and create draft release
     needs: [windows, macos]
+    # Runs when macOS was skipped on purpose, not when it failed.
+    if: always() && needs.windows.result == 'success' && (needs.macos.result == 'success' || (needs.macos.result == 'skipped' && !inputs.macos))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -159,19 +167,24 @@ jobs:
         run: |
           mkdir -p out
           cp dl/update-windows-x64/streambeam-windows-x64.zip "out/StreamBeam-$VERSION-windows-x64.zip"
-          cp dl/update-macos-arm64/StreamBeam.zip "out/StreamBeam-$VERSION-macos-arm64.zip"
-          cp dl/update-macos-x86_64/StreamBeam.zip "out/StreamBeam-$VERSION-macos-x86_64.zip"
+          if [[ -d dl/update-macos-arm64 ]]; then
+            cp dl/update-macos-arm64/StreamBeam.zip "out/StreamBeam-$VERSION-macos-arm64.zip"
+            cp dl/update-macos-x86_64/StreamBeam.zip "out/StreamBeam-$VERSION-macos-x86_64.zip"
+          fi
       - name: Sign update manifest
         env:
           STREAMBEAM_UPDATE_SIGNING_KEY: ${{ secrets.STREAMBEAM_UPDATE_SIGNING_KEY }}
         run: |
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          assets=()
+          for platform in windows-x64 macos-arm64 macos-x86_64; do
+            file="out/StreamBeam-$VERSION-$platform.zip"
+            [[ -f "$file" ]] && assets+=(--asset "$platform=$file=$base/StreamBeam-$VERSION-$platform.zip")
+          done
           cargo run --locked --release -p streambeam-update --features tool --bin streambeam-update-tool -- sign \
             --version "$VERSION" \
             --notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" \
-            --asset "windows-x64=out/StreamBeam-$VERSION-windows-x64.zip=$base/StreamBeam-$VERSION-windows-x64.zip" \
-            --asset "macos-arm64=out/StreamBeam-$VERSION-macos-arm64.zip=$base/StreamBeam-$VERSION-macos-arm64.zip" \
-            --asset "macos-x86_64=out/StreamBeam-$VERSION-macos-x86_64.zip=$base/StreamBeam-$VERSION-macos-x86_64.zip" \
+            "${assets[@]}" \
             --out out/stable.json
           # Must verify against the keys the shipped apps trust, not just the signing key.
           cargo run --locked --release -p streambeam-update --features tool --bin streambeam-update-tool -- verify out/stable.json
