@@ -1,9 +1,7 @@
 //! Decode Annex-B H.264 access units to an Android Surface via MediaCodec.
 
-use std::future::Future;
 use std::net::SocketAddr;
 use std::ptr::NonNull;
-use std::task::Poll;
 use std::time::Duration;
 
 use ndk::media::media_codec::{
@@ -537,33 +535,13 @@ fn play_session_blocking(
         // decoder outputs promptly. Then drain only packets already queued:
         // restarting a 2 ms timeout for every shard waited for future frames
         // and audio packets instead of presenting the frame we already had.
-        let batch_result = runtime.block_on(async {
-            let first =
-                match tokio::time::timeout(Duration::from_millis(2), session.conn.read_datagram())
-                    .await
-                {
-                    Ok(result) => Some(result.map_err(|e| format!("Stream read failed: {e}"))?),
-                    Err(_) => None,
-                };
-            let mut batch = Vec::with_capacity(64);
-            if let Some(first) = first {
-                batch.push(first);
-                std::future::poll_fn(|cx| {
-                    while batch.len() < 64 {
-                        match std::pin::pin!(session.conn.read_datagram()).poll(cx) {
-                            Poll::Ready(Ok(next)) => batch.push(next),
-                            Poll::Ready(Err(e)) => {
-                                return Poll::Ready(Err(format!("Stream read failed: {e}")));
-                            }
-                            Poll::Pending => break,
-                        }
-                    }
-                    Poll::Ready(Ok(()))
-                })
-                .await?;
-            }
-            Ok::<_, String>(batch)
-        });
+        let batch_result = runtime
+            .block_on(streambeam_core::datagrams::read_batch(
+                &session.conn,
+                Duration::from_millis(2),
+                64,
+            ))
+            .map_err(|e| format!("Stream read failed: {e}"));
         let batch = match batch_result {
             Ok(batch) => batch,
             Err(_) if crate::playback::remote_stop_requested() => break,

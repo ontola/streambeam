@@ -2,6 +2,8 @@
 
 mod annex_b;
 mod audio_src;
+// Shared with the other devtools binaries; each uses part of it.
+#[allow(dead_code)]
 mod media;
 mod stream_ctl;
 
@@ -17,7 +19,6 @@ use streambeam_net::{
     HelloDecision, Identity, PairingStore, advertise, advertise_ips, export_pairing_secret,
     peer_pubkey, read_msg, server_config, write_msg,
 };
-use streambeam_proto::PROTO_VERSION;
 use streambeam_proto::control::{AudioParams, ClientMsg, HostInputMode, HostMsg};
 use streambeam_proto::fec::{encode_audio_packet, encode_video_frame};
 use streambeam_proto::pair::PairInfo;
@@ -396,14 +397,13 @@ async fn stream_video(
         )?;
 
         for shard in shards {
-            let mut dg = shard.header.encode().to_vec();
-            dg.extend_from_slice(&shard.payload);
+            let dg = shard.to_datagram();
             if conn.send_datagram_wait(dg.into()).await.is_err() {
                 return Ok(());
             }
         }
 
-        if frame_id % 30 == 0 {
+        if frame_id.is_multiple_of(30) {
             eprintln!(
                 "sent frame {frame_id} catalog[{idx}] ({} bytes, keyframe={})",
                 au.data.len(),
@@ -433,8 +433,7 @@ async fn stream_audio(
 
         let opus = &catalog.packets[idx % catalog.len()];
         let shard = encode_audio_packet(packet_id, opus, media::capture_ts_us());
-        let mut dg = shard.header.encode().to_vec();
-        dg.extend_from_slice(&shard.payload);
+        let dg = shard.to_datagram();
         if conn.send_datagram_wait(dg.into()).await.is_err() {
             return Ok(());
         }

@@ -76,7 +76,7 @@ pub fn status() -> Status {
 pub fn set_enabled(enable: bool) -> Result<(), String> {
     #[cfg(windows)]
     unsafe {
-        use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Threading::{
             GetExitCodeProcess, INFINITE, WaitForSingleObject,
         };

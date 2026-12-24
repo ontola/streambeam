@@ -149,7 +149,7 @@ pub struct HostControls {
     /// `active_stream.rs` for the handoff logic and its regression test.
     active_stream: ActiveStreamTracker<quinn::Connection>,
     /// Set once by `run()` so `forget` can also drop the persisted pairing.
-    pairing: Mutex<Option<(Arc<Mutex<PairingStore>>, Option<std::path::PathBuf>)>>,
+    pairing: Mutex<Option<PairingHandle>>,
     /// Set by `request_shutdown` to stop `run`'s accept loop; the `Notify`
     /// wakes it if it's currently parked on `endpoint.accept()`.
     shutdown_requested: AtomicBool,
@@ -171,6 +171,9 @@ pub struct ClientEntry {
     /// `false`); flipped live by [`HostControls::set_can_control`].
     control: tokio::sync::watch::Sender<bool>,
 }
+
+/// The pairing list and where it is saved (`None`: kept in memory only).
+type PairingHandle = (Arc<Mutex<PairingStore>>, Option<std::path::PathBuf>);
 
 impl ClientEntry {
     pub fn can_control(&self) -> bool {
@@ -291,10 +294,10 @@ impl HostControls {
         if let Some((store, path)) = &*self.pairing.lock().unwrap() {
             let mut store = store.lock().unwrap();
             store.forget(&pubkey);
-            if let Some(path) = path {
-                if let Err(e) = store.save_to(path) {
-                    log!("failed to persist forgotten client: {e}");
-                }
+            if let Some(path) = path
+                && let Err(e) = store.save_to(path)
+            {
+                log!("failed to persist forgotten client: {e}");
             }
         }
         true
@@ -803,12 +806,15 @@ pub fn pairing_addrs(listen: SocketAddr) -> Vec<SocketAddr> {
     }
 }
 
+/// The one capture/encode pipeline, shared by whichever session is streaming.
+type SharedEncoder = Arc<AsyncMutex<Box<dyn VideoEncoder>>>;
+
 /// The shared encoder plus the request it was actually built for — so a
 /// later `SessionRequest` asking for different dimensions/fps (e.g. a client
 /// reconnecting after changing `StreamMode`) can tell it needs a rebuild
 /// instead of silently keeping whatever the first-ever request produced.
 struct CachedEncoder {
-    encoder: Arc<AsyncMutex<Box<dyn VideoEncoder>>>,
+    encoder: SharedEncoder,
     width: u16,
     height: u16,
     codec_config: Option<Vec<u8>>,
@@ -1053,22 +1059,17 @@ async fn handle_client(
     // One generation per authenticated connection, never per extra uni stream.
     let input_lease = crate::input_session::acquire();
     tokio::spawn(async move {
-        loop {
-            match input_conn.accept_uni().await {
-                Ok(recv) => {
-                    log!("input stream opened");
-                    if let Err(e) = handle_input_stream(
-                        recv,
-                        input_controls.clone(),
-                        &input_lease,
-                        input_control.clone(),
-                    )
-                    .await
-                    {
-                        log!("input stream ended: {e}");
-                    }
-                }
-                Err(_) => break,
+        while let Ok(recv) = input_conn.accept_uni().await {
+            log!("input stream opened");
+            if let Err(e) = handle_input_stream(
+                recv,
+                input_controls.clone(),
+                &input_lease,
+                input_control.clone(),
+            )
+            .await
+            {
+                log!("input stream ended: {e}");
             }
         }
     });
@@ -1079,7 +1080,7 @@ async fn handle_client(
     // build — `SetBitrate` and anything else needing the encoder later reads
     // it from here rather than a value resolved before we knew what the
     // client actually wanted.
-    let mut resolved: Option<(Arc<AsyncMutex<Box<dyn VideoEncoder>>>, u16, u16)> = None;
+    let mut resolved: Option<(SharedEncoder, u16, u16)> = None;
     let mut last_idr = std::time::Instant::now();
     // RFI's invalidate IS now cheaper to service than a full IDR on the
     // NVENC path (`NvEncInvalidateRefFrames` — no keyframe burst, no session
@@ -1521,7 +1522,7 @@ async fn request_approval(
 
 async fn stream_video(
     conn: quinn::Connection,
-    encoder: Arc<AsyncMutex<Box<dyn VideoEncoder>>>,
+    encoder: SharedEncoder,
     ctl: Arc<StreamControl>,
     controls: Arc<HostControls>,
     addr: SocketAddr,
@@ -1735,7 +1736,18 @@ async fn stream_video(
         let t_encode = std::time::Instant::now();
         let frame = {
             let mut enc = encoder.lock().await;
-            enc.encode_next().map_err(|e| e.to_string())?
+            // The Windows encoder blocks this thread for capture + encode
+            // (a few ms a frame, longer on a stall). Tell a multi-thread
+            // runtime so audio, input and control tasks move to another
+            // worker meanwhile; a current-thread runtime (tests) can't.
+            if tokio::runtime::Handle::current().runtime_flavor()
+                == tokio::runtime::RuntimeFlavor::MultiThread
+            {
+                tokio::task::block_in_place(|| enc.encode_next())
+            } else {
+                enc.encode_next()
+            }
+            .map_err(|e| e.to_string())?
         };
         encode_wait_us += t_encode.elapsed().as_micros();
         // No frame this tick (e.g. screen unchanged) — next slot will retry.
@@ -1805,16 +1817,16 @@ async fn stream_video(
         // bitrate backoff, even on a strong/wired link. Spreading a large
         // burst over a few milliseconds (still far below one frame interval
         // even at 60fps) costs negligible latency but gives the local link
-        // room to actually drain between chunks.
-        const PACE_CHUNK: usize = 8;
-        const PACE_DELAY: Duration = Duration::from_micros(200);
+        // room to actually drain between chunks. `crate::pacing` picks the
+        // chunk size: small enough not to burst, large enough that the
+        // millisecond-grained timer doesn't cap throughput.
         let mut mtu_changed = false;
+        let chunk = crate::pacing::chunk_size(shards.len(), frame_interval);
         for (i, shard) in shards.into_iter().enumerate() {
-            if i > 0 && i % PACE_CHUNK == 0 {
-                tokio::time::sleep(PACE_DELAY).await;
+            if i > 0 && i % chunk == 0 {
+                tokio::time::sleep(crate::pacing::PAUSE).await;
             }
-            let mut dg = shard.header.encode().to_vec();
-            dg.extend_from_slice(&shard.payload);
+            let dg = shard.to_datagram();
             window_datagrams += 1;
             window_bytes += dg.len() as u64;
             match conn.send_datagram_wait(dg.into()).await {
@@ -1982,8 +1994,7 @@ async fn stream_audio(
             // hiccup a couple queued up — send them all to catch back up.
             while let Some(opus) = crate::audio::live::take_packet() {
                 let shard = encode_audio_packet(packet_id, &opus, capture_ts_us());
-                let mut dg = shard.header.encode().to_vec();
-                dg.extend_from_slice(&shard.payload);
+                let dg = shard.to_datagram();
                 if conn.send_datagram_wait(dg.into()).await.is_err() {
                     return Ok(());
                 }
@@ -1992,8 +2003,7 @@ async fn stream_audio(
         } else if !catalog.is_empty() {
             let opus = &catalog.packets[idx % catalog.len()];
             let shard = encode_audio_packet(packet_id, opus, capture_ts_us());
-            let mut dg = shard.header.encode().to_vec();
-            dg.extend_from_slice(&shard.payload);
+            let dg = shard.to_datagram();
             if conn.send_datagram_wait(dg.into()).await.is_err() {
                 return Ok(());
             }
