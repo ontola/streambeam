@@ -40,6 +40,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "StreamBeam"
     }
 
     signingConfigs {
@@ -54,6 +55,17 @@ android {
     }
 
     buildTypes {
+        // Local debug and profile installs get their own ID and name, so they
+        // sit next to the Play version instead of clashing with its signing key
+        // (Android then refuses the install, and Play can no longer update).
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "StreamBeam (debug)"
+        }
+        matching { it.name == "profile" }.configureEach {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "StreamBeam (debug)"
+        }
         release {
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
