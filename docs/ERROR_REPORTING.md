@@ -45,6 +45,12 @@ feedback.
 - Build with `--dart-define=SENTRY_DSN=` (empty) to turn Sentry off, e.g. in
   a fork.
 
+## Building
+
+On Windows and Linux, `sentry_flutter` fetches and builds sentry-native from
+GitHub during the CMake step. Linux also needs libcurl headers
+(`libcurl4-openssl-dev` on Debian/Ubuntu).
+
 ## Checking that it works
 
 `./scripts/sentry-smoke.sh` sends one synthetic error and one test feedback
