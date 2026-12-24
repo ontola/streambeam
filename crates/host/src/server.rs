@@ -806,13 +806,13 @@ pub fn pairing_addrs(listen: SocketAddr) -> Vec<SocketAddr> {
     }
 }
 
+/// The one capture/encode pipeline, shared by whichever session is streaming.
+type SharedEncoder = Arc<AsyncMutex<Box<dyn VideoEncoder>>>;
+
 /// The shared encoder plus the request it was actually built for — so a
 /// later `SessionRequest` asking for different dimensions/fps (e.g. a client
 /// reconnecting after changing `StreamMode`) can tell it needs a rebuild
 /// instead of silently keeping whatever the first-ever request produced.
-/// The one capture/encode pipeline, shared by whichever session is streaming.
-type SharedEncoder = Arc<AsyncMutex<Box<dyn VideoEncoder>>>;
-
 struct CachedEncoder {
     encoder: SharedEncoder,
     width: u16,
@@ -1817,14 +1817,14 @@ async fn stream_video(
         // bitrate backoff, even on a strong/wired link. Spreading a large
         // burst over a few milliseconds (still far below one frame interval
         // even at 60fps) costs negligible latency but gives the local link
-        // room to actually drain between chunks. The schedule itself lives
-        // in `crate::pacing` (absolute deadlines; a fixed per-chunk sleep was
-        // stretched to 1-2 ms by tokio's timer and capped video at ~60 Mbit/s).
+        // room to actually drain between chunks. `crate::pacing` picks the
+        // chunk size: small enough not to burst, large enough that the
+        // millisecond-grained timer doesn't cap throughput.
         let mut mtu_changed = false;
-        let pace_start = tokio::time::Instant::now();
+        let chunk = crate::pacing::chunk_size(shards.len(), frame_interval);
         for (i, shard) in shards.into_iter().enumerate() {
-            if let Some(wait) = crate::pacing::delay_before(i, pace_start.elapsed()) {
-                tokio::time::sleep(wait).await;
+            if i > 0 && i % chunk == 0 {
+                tokio::time::sleep(crate::pacing::PAUSE).await;
             }
             let dg = shard.to_datagram();
             window_datagrams += 1;

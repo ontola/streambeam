@@ -913,11 +913,14 @@ async fn desktop_stream_loop(
     let mut last_stats_log = std::time::Instant::now();
     loop {
         // Wait for the first datagram, then take only what is already
-        // queued: see `streambeam_core::datagrams::read_batch`.
+        // queued: see `streambeam_core::datagrams::read_batch`. The limit is
+        // above what the 4 MB receive buffer holds: `FrameGate` recognises a
+        // backlog by how many frames one drain completes, and a small limit
+        // would hide it (256 datagrams is only ~4 frames at 60 Mbit/s).
         let batch = match streambeam_core::datagrams::read_batch(
             &session.conn,
             Duration::from_secs(10),
-            256,
+            4096,
         )
         .await
         {

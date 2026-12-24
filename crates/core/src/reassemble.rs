@@ -315,7 +315,9 @@ impl FrameReassembler {
             k: shard.header.k,
             r: shard.header.r,
             frame_len: shard.header.frame_len,
-            shards: Vec::with_capacity(usize::from(shard.header.k)),
+            // Grown on arrival, not sized from `k`: one bogus header must not
+            // reserve room for 16,384 shards.
+            shards: Vec::new(),
             seen: vec![false; total],
             // Starts unset: a frame that receives one shard and then nothing is
             // genuinely lost and must still be abandoned on the next check, as
@@ -367,7 +369,10 @@ impl FrameReassembler {
                 Ok(Some((frame_id, frame)))
             }
             Err(e) => {
+                // Lost like any abandoned frame: without a loss report the
+                // viewer would keep decoding frames that reference this one.
                 self.stats.frames_abandoned += 1;
+                self.record_loss(frame_id);
                 Err(e)
             }
         }
@@ -384,6 +389,25 @@ mod tests {
         let mut dg = shard.header.encode().to_vec();
         dg.extend_from_slice(&shard.payload);
         asm.push_datagram(&dg).unwrap()
+    }
+
+    #[test]
+    fn an_undecodable_frame_is_reported_as_lost() {
+        let mut asm = FrameReassembler::default();
+        for shard in encode_video_frame(1, &[1; 100], true, 0, 1300).unwrap() {
+            push(&mut asm, &shard);
+        }
+        // Complete by count, but claiming more bytes than its shard can hold.
+        let mut bad = encode_video_frame(2, &[2; 100], false, 0, 1300).unwrap()[0].clone();
+        bad.header.frame_len = 1_000_000;
+        assert!(asm.push_datagram(&bad.to_datagram()).is_err());
+        assert_eq!(
+            asm.take_loss_report(),
+            Some(LossReport::Invalidate {
+                first_frame: 2,
+                last_frame: 2
+            })
+        );
     }
 
     #[test]

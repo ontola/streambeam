@@ -111,6 +111,20 @@ mod tests {
         assert_eq!(batch[0][0], 0);
     }
 
+    /// The desktop viewer's backlog detection needs a whole backlog in one batch.
+    #[tokio::test]
+    async fn a_large_backlog_comes_back_in_one_batch() {
+        let (_server, host, client) = pair().await;
+        for _ in 0..1000 {
+            host.send_datagram_wait(vec![7; 100].into()).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let batch = read_batch(&client, Duration::from_secs(5), 4096)
+            .await
+            .unwrap();
+        assert!(batch.len() > 900, "got {}", batch.len());
+    }
+
     #[tokio::test]
     async fn a_closed_connection_is_an_error() {
         let (_server, host, client) = pair().await;
