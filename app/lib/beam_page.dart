@@ -11,6 +11,7 @@ import 'main.dart';
 import 'src/rust/api.dart';
 import 'stream_player.dart' show clipboardSyncText, readClipboardSync;
 import 'ui.dart';
+import 'window_chrome.dart';
 
 const _logoAsset = 'assets/streambeam-logo.svg';
 
@@ -1249,7 +1250,7 @@ class _DesktopUnsupportedPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: WindowAppBar(
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
