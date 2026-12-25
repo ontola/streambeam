@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import 'package:tray_manager/tray_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -20,6 +19,7 @@ import 'hdr_probe.dart';
 import 'hdr_status.dart';
 import 'host_discovery.dart';
 import 'decode_watchdog.dart';
+import 'desktop_tray.dart';
 import 'pairing_help.dart';
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
@@ -106,40 +106,6 @@ AppBar streamBeamAppBar() {
 /// [AppShell] hides its tab bar and the stream fills the screen.
 final ValueNotifier<bool> appImmersive = ValueNotifier<bool>(false);
 
-/// Brings the window to front when the tray icon is clicked. The embedded
-/// host (see `app/rust/src/host.rs`) runs on the Dart isolate's background
-/// thread regardless of window visibility, so this is purely a "show me the
-/// UI" action, not a start/stop control.
-class _TrayClickHandler with TrayListener {
-  void register() => trayManager.addListener(this);
-
-  @override
-  void onTrayIconMouseUp() {
-    unawaited(windowManager.show());
-    unawaited(windowManager.focus());
-  }
-
-  /// Windows shows the context menu on right-click rather than opening it for
-  /// us, so ask for it explicitly. Without this, right-clicking the icon did
-  /// nothing at all.
-  @override
-  void onTrayIconRightMouseUp() {
-    unawaited(trayManager.popUpContextMenu());
-  }
-
-  @override
-  void onTrayMenuItemClick(MenuItem menuItem) {
-    switch (menuItem.key) {
-      case 'show':
-        unawaited(windowManager.show());
-        unawaited(windowManager.focus());
-      case 'quit':
-        unawaited(windowManager.destroy());
-    }
-  }
-}
-
-final _trayClickHandler = _TrayClickHandler();
 final streamBeamMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
 /// Show an app-wide, floating error overlay. It belongs to MaterialApp rather
@@ -243,30 +209,6 @@ void showErrorToast(String message) {
   }
 }
 
-Future<void> _initTray() async {
-  // Best-effort: a tray failure must not stop the app from starting, and
-  // saying so beats an icon that silently never appears.
-  try {
-    await trayManager.setIcon('assets/tray_icon.ico');
-    await trayManager.setToolTip('StreamBeam');
-    // A tray icon with no menu is close to useless — right-click did nothing,
-    // so there was no way to show or quit the app from it.
-    await trayManager.setContextMenu(
-      Menu(
-        items: [
-          MenuItem(key: 'show', label: 'Show StreamBeam'),
-          MenuItem.separator(),
-          MenuItem(key: 'quit', label: 'Quit'),
-        ],
-      ),
-    );
-    _trayClickHandler.register();
-    debugPrint('StreamBeam: tray icon ready');
-  } catch (e) {
-    debugPrint('StreamBeam: tray icon unavailable ($e)');
-  }
-}
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -282,18 +224,15 @@ Future<void> main() async {
       await windowManager.focus();
     });
   }
-  // Windows-only for now: the tray icon asset is a Windows .ico, and the
-  // legacy win32 tray (crates/host/src/tray.rs, --legacy-tray) is what this
-  // is meant to replace there. Worth revisiting for Linux/macOS separately.
-  if (Platform.isWindows) {
-    await _initTray();
-  }
   await StreambeamFfi.init();
   final dir = await streambeamDataDir();
   // The bridge schedules this on Rust’s worker pool. Storage must be ready
   // before the home screen reads pairing data or starts the local host.
   await setAppDataDir(dir: dir);
   await _applyDeviceName();
+  // After the data dir: the tray reads the host's state to show whether this
+  // device is sharing its screen.
+  await DesktopTray.instance.init();
   if (Platform.isAndroid) {
     // Keep the system nav (back/home) visible; the fullscreen player goes
     // immersive on its own while watching.

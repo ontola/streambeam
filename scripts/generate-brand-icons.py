@@ -52,6 +52,11 @@ for size in [192, 512]:
     export(f'app/web/icons/Icon-maskable-{size}.png', size, svg(background=True, rounded=False, scale=.85))
 export('app/web/favicon.png', 32)
 export('assets/streambeam-logo.png', 512)
+# Tray icons: the color logo for Linux, and a black-on-transparent macOS menu
+# bar "template" image (36 px = 18 pt @2x) that macOS recolors for light/dark.
+export('app/assets/tray_icon.png', 64)
+mono_black = (ROOT / 'assets/streambeam-mark-mono.svg').read_text().replace('currentColor', '#000000')
+export('app/assets/tray_icon_template.png', 36, mono_black)
 for name, size in [('Square44x44Logo', 44), ('Square150x150Logo', 150), ('StoreLogo', 50)]:
     export(f'packaging/windows/Assets/{name}.png', size)
 
