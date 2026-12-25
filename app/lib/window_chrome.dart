@@ -157,8 +157,41 @@ class WindowAppBar extends StatelessWidget implements PreferredSizeWidget {
     if (!mergedTitleBar) {
       return AppBar(title: title, actions: actions);
     }
-    final appBar = AppBar(
+    if (Platform.isMacOS) {
+      return _MacTitleBarInset(
+        height: titleBarHeight,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: windowFullScreen,
+          builder: (context, fullScreen, _) =>
+              _buildAppBar(context, macFullScreen: fullScreen),
+        ),
+      );
+    }
+    return _buildAppBar(context);
+  }
+
+  Widget _buildAppBar(BuildContext context, {bool macFullScreen = true}) {
+    // macOS: the traffic lights' corner is kept free with a leading spacer,
+    // not with padding around the whole toolbar, so a centred title stays
+    // centred on the window rather than on the space right of the lights.
+    final lightsWidth = macFullScreen ? 0.0 : _macTrafficLightsWidth;
+    final canPop = ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
+    Widget? leading;
+    double? leadingWidth;
+    if (Platform.isMacOS && (lightsWidth > 0 || canPop)) {
+      leading = Row(
+        children: [
+          SizedBox(width: lightsWidth),
+          if (canPop) const BackButton(),
+        ],
+      );
+      leadingWidth = lightsWidth + (canPop ? kToolbarHeight : 0);
+    }
+    return AppBar(
       toolbarHeight: titleBarHeight,
+      automaticallyImplyLeading: leading == null,
+      leading: leading,
+      leadingWidth: leadingWidth,
       // Our own bar replaces the title bar, so it doesn't change colour when
       // content scrolls under it (no Material "scrolled under" tint).
       scrolledUnderElevation: 0,
@@ -175,14 +208,11 @@ class WindowAppBar extends StatelessWidget implements PreferredSizeWidget {
         ],
       ],
     );
-    if (!Platform.isMacOS) return appBar;
-    return _MacTitleBarInset(height: titleBarHeight, child: appBar);
   }
 }
 
-/// Keeps the traffic lights' corner free (as left padding the [AppBar] and
-/// anything else in the bar respects) and tells the native side how tall the
-/// bar is, so the lights sit centred in it.
+/// Tells the native side how tall the bar on screen is, so the traffic
+/// lights sit centred in it.
 class _MacTitleBarInset extends StatefulWidget {
   const _MacTitleBarInset({required this.height, required this.child});
 
@@ -225,23 +255,7 @@ class _MacTitleBarInsetState extends State<_MacTitleBarInset> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: windowFullScreen,
-      builder: (context, fullScreen, child) {
-        final media = MediaQuery.of(context);
-        return MediaQuery(
-          data: media.copyWith(
-            padding: media.padding.copyWith(
-              left: fullScreen ? 0 : _macTrafficLightsWidth,
-            ),
-          ),
-          child: child!,
-        );
-      },
-      child: widget.child,
-    );
-  }
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Wraps the whole app. While a stream fills the window ([immersive]) the
