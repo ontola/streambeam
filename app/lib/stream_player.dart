@@ -13,6 +13,7 @@ import 'gamepad_forwarder.dart';
 import 'src/rust/api.dart';
 import 'vk_keys.dart';
 import 'remote_keyboard.dart';
+import 'edge_follow.dart';
 import 'touch_cursor.dart';
 
 /// How single-finger drag maps to the remote mouse.
@@ -1535,6 +1536,7 @@ class _StreamInputLayerState extends State<StreamInputLayer> {
 
   @override
   void dispose() {
+    _stopEdgePan();
     _cancelLongPress();
     _cancelRelFlush();
     _flushRel();
@@ -1718,9 +1720,88 @@ class _StreamInputLayerState extends State<StreamInputLayer> {
     _relAccumY -= dy;
     final position = _touchCursor.move(Offset(dx / _refW, dy / _refH));
     _sendTouchCursor(position);
+    _followTouchCursor();
     if (_relAccumX.round() != 0 || _relAccumY.round() != 0) {
       _scheduleRelFlush();
     }
+  }
+
+  Size? get _viewportSize {
+    final box = context.findRenderObject();
+    return box is RenderBox && box.hasSize ? box.size : null;
+  }
+
+  /// Zoomed in, the trackpad cursor drags the view along once it nears the
+  /// edge of the screen, so the whole desktop stays reachable.
+  void _followTouchCursor() {
+    final viewport = _viewportSize;
+    if (viewport == null) return;
+    final position = _touchCursor.position;
+    final scene =
+        widget.videoRect.topLeft +
+        Offset(
+          position.dx * widget.videoSize.width,
+          position.dy * widget.videoSize.height,
+        );
+    final next = EdgeFollow.follow(
+      widget.transformController.value,
+      scene,
+      viewport,
+    );
+    if (next != null) widget.transformController.value = next;
+  }
+
+  /// A real mouse stops sending motion at the screen edge, so resting it
+  /// near the edge keeps panning the zoomed view until the pointer moves
+  /// away or the desktop's edge is in view.
+  static const _edgePanTick = Duration(milliseconds: 16);
+  Timer? _edgePanTimer;
+  Offset? _edgePanPointer;
+
+  void _updateEdgePan(Offset viewportPoint) {
+    _edgePanPointer = viewportPoint;
+    final viewport = _viewportSize;
+    final zoomed = widget.transformController.value.getMaxScaleOnAxis() > 1.01;
+    if (viewport == null ||
+        !zoomed ||
+        EdgeFollow.edgeVelocity(viewportPoint, viewport) == Offset.zero) {
+      _stopEdgePan();
+      return;
+    }
+    _edgePanTimer ??= Timer.periodic(_edgePanTick, (_) => _edgePanStep());
+  }
+
+  void _edgePanStep() {
+    final pointer = _edgePanPointer;
+    final viewport = _viewportSize;
+    if (!mounted ||
+        pointer == null ||
+        viewport == null ||
+        !widget.mouseControlEnabled ||
+        _mouseCaptured) {
+      _stopEdgePan();
+      return;
+    }
+    final velocity = EdgeFollow.edgeVelocity(pointer, viewport);
+    final seconds = _edgePanTick.inMicroseconds / 1e6;
+    final next = EdgeFollow.panBy(
+      widget.transformController.value,
+      velocity * seconds,
+      viewport,
+    );
+    if (next == null) {
+      _stopEdgePan();
+      return;
+    }
+    widget.transformController.value = next;
+    // The pointer stays put on screen while the desktop slides under it.
+    final local = _videoLocal(pointer, clamp: _mouseButtons != 0);
+    if (local != null) _sendAbs(local);
+  }
+
+  void _stopEdgePan() {
+    _edgePanTimer?.cancel();
+    _edgePanTimer = null;
   }
 
   bool _isInMenuEdgeZone(Offset global) {
@@ -1786,6 +1867,7 @@ class _StreamInputLayerState extends State<StreamInputLayer> {
       _touchCursor.hide();
       _sendAbs(local);
     }
+    _updateEdgePan(event.localPosition);
     _syncMouseButtons(event.buttons);
   }
 
@@ -1800,6 +1882,7 @@ class _StreamInputLayerState extends State<StreamInputLayer> {
       _touchCursor.hide();
       _sendAbs(local);
     }
+    if (!_mouseCaptured) _updateEdgePan(event.localPosition);
   }
 
   /// Convert pixel deltas to wheel units (±120 per notch, PROTOCOL.md) and
