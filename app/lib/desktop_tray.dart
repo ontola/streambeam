@@ -55,6 +55,10 @@ class DesktopTray with TrayListener, WindowListener {
 
   Future<void> _setIcon() async {
     if (Platform.isWindows) {
+      // tray_manager adds the icon with whatever tooltip it already holds,
+      // uninitialized memory on the first call, and Windows keeps that first
+      // tooltip as the icon's name under Settings > Taskbar. Set it first.
+      await trayManager.setToolTip('StreamBeam');
       await trayManager.setIcon('assets/tray_icon.ico');
     } else if (Platform.isMacOS) {
       // A template image: macOS tints it to match a light or dark menu bar.
@@ -150,21 +154,32 @@ class DesktopTray with TrayListener, WindowListener {
     await windowManager.destroy();
   }
 
+  // tray_manager reports a finished click differently per platform: on
+  // Windows a button release arrives as onTrayIcon...MouseDown and the ...Up
+  // callbacks never fire; macOS sends ...Up. Linux (AppIndicator) handles
+  // clicks itself and sends neither.
+  //
   // Windows: left click opens the window, right click shows the menu (Windows
   // doesn't open it for us). macOS: a menu bar item opens its menu on click,
-  // like every other one. Linux: AppIndicator handles clicks itself.
+  // like every other one.
+  @override
+  void onTrayIconMouseDown() {
+    if (Platform.isWindows) unawaited(_showWindow());
+  }
+
+  @override
+  void onTrayIconRightMouseDown() {
+    if (Platform.isWindows) unawaited(trayManager.popUpContextMenu());
+  }
+
   @override
   void onTrayIconMouseUp() {
-    if (Platform.isMacOS) {
-      unawaited(trayManager.popUpContextMenu());
-    } else {
-      unawaited(_showWindow());
-    }
+    if (Platform.isMacOS) unawaited(trayManager.popUpContextMenu());
   }
 
   @override
   void onTrayIconRightMouseUp() {
-    unawaited(trayManager.popUpContextMenu());
+    if (Platform.isMacOS) unawaited(trayManager.popUpContextMenu());
   }
 
   @override
