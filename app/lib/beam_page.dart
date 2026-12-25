@@ -345,7 +345,7 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
     final secure = Platform.isWindows ? secureDesktopStatus() : 'unsupported';
     int? paired;
     try {
-      paired = next.running ? hostPairedDevices().length : null;
+      paired = hostPairedDevices().length;
     } catch (_) {}
     setState(() {
       _snap = next;
@@ -682,6 +682,7 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
       MaterialPageRoute<void>(
         builder: (_) => AccessPage(
           hostName: _snap.hostName,
+          managedByService: !_snap.running && _secureDesktop == 'running',
           onPairAnother: _snap.pairingLink == null
               ? null
               : () => unawaited(_showPairingQr()),
@@ -706,7 +707,7 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
             : '$count paired devices',
       ),
       trailing: const Icon(Icons.chevron_right),
-      onTap: _snap.running ? () => unawaited(_openAccessPage()) : null,
+      onTap: () => unawaited(_openAccessPage()),
     );
   }
 

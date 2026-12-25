@@ -7,7 +7,7 @@ use streambeam_proto::pair::{PAIR_EXPORTER_LEN, compute_pair_proof, verify_pair_
 
 use crate::error::{NetError, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairedClient {
     pub pubkey: [u8; 32],
     pub name: String,
@@ -116,6 +116,19 @@ impl PairingStore {
             active: None,
             paired: file.paired,
         })
+    }
+
+    /// Take over the paired list from `path` when another process changed it
+    /// (the app editing pairings while the Windows service runs the host).
+    /// Keeps the current pairing code. Returns `true` when the list changed;
+    /// a missing file means nobody is paired.
+    pub fn reload_from(&mut self, path: &Path) -> Result<bool> {
+        let fresh = Self::load_from(path)?;
+        if fresh.paired == self.paired {
+            return Ok(false);
+        }
+        self.paired = fresh.paired;
+        Ok(true)
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
@@ -373,5 +386,31 @@ mod tests {
         assert!(store.paired_clients()[0].last_seen_unix.is_some());
         assert_eq!(store.paired_clients()[0].name, "Pixel 9");
         assert!(!store.touch(&[4u8; 32], "other"));
+    }
+
+    #[test]
+    fn reload_picks_up_outside_edits_and_keeps_the_code() {
+        let dir = std::env::temp_dir().join("streambeam-test-reload");
+        let path = dir.join("paired.json");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut host = PairingStore::new();
+        host.enroll_approved([5u8; 32], "phone");
+        host.enroll_approved([6u8; 32], "tablet");
+        host.save_to(&path).unwrap();
+        let token = host.mint_token(600);
+        assert!(!host.reload_from(&path).unwrap(), "unchanged file");
+
+        // Another process removes the tablet and makes the phone view-only.
+        let mut other = PairingStore::load_from(&path).unwrap();
+        other.forget(&[6u8; 32]);
+        other.set_can_control(&[5u8; 32], false);
+        other.save_to(&path).unwrap();
+
+        assert!(host.reload_from(&path).unwrap());
+        assert!(!host.is_paired(&[6u8; 32]));
+        assert!(!host.can_control(&[5u8; 32]));
+        assert_eq!(host.active_token(), Some(token));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

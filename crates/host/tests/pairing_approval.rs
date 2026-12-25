@@ -267,3 +267,33 @@ async fn devices_can_be_managed_while_offline() {
     .await;
     assert!(back.is_err(), "a removed device must not reconnect");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_device_in_paired_json_disconnects_it() {
+    let host = start_host("outside-edit", false);
+    let payload = host.first.encode_payload().unwrap();
+    let id = client_identity(&host.dir, "laptop");
+    let session = connect_as_identity(&payload, "laptop", Some(&id), fallback_video_caps())
+        .await
+        .expect("headless QR pairing");
+    assert_eq!(host.controls.clients().len(), 1);
+
+    // Another process (the app, while the Windows service is the host)
+    // removes the device from paired.json.
+    let path = host.dir.join("paired.json");
+    let mut store = streambeam_net::PairingStore::load_from(&path).unwrap();
+    let key = store.paired_clients()[0].pubkey;
+    assert!(store.forget(&key));
+    store.save_to(&path).unwrap();
+
+    let mut gone = false;
+    for _ in 0..100 {
+        if host.controls.clients().is_empty() && host.controls.paired_devices().is_empty() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone, "the host must drop a device removed on disk");
+    drop(session);
+}

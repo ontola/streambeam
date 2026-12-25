@@ -161,6 +161,19 @@ pub struct HostControls {
     approval_gate: ApprovalGate,
 }
 
+/// Pick up pairing changes another process saved, before reading or changing
+/// the store, so a save here never brings back a device removed there.
+fn sync_from_disk(store: &mut PairingStore, path: Option<&std::path::Path>) {
+    if let Some(path) = path
+        && let Err(e) = store.reload_from(path)
+    {
+        log!("could not reload paired devices: {e}");
+    }
+}
+
+/// How often the host looks for pairing changes made by another process.
+const PAIRING_RELOAD_INTERVAL: Duration = Duration::from_secs(2);
+
 #[derive(Clone)]
 pub struct ClientEntry {
     pub name: String,
@@ -348,12 +361,48 @@ impl HostControls {
         live || stored
     }
 
+    /// Adopt changes another process made to `paired.json`: close devices
+    /// that were removed and apply view-only changes to live sessions. The
+    /// app does this while the Windows service runs the host, so its "Who can
+    /// connect" screen works there too.
+    pub fn reload_pairings(&self) {
+        let pairing = self.pairing.lock().unwrap();
+        let Some((store, Some(path))) = &*pairing else {
+            return;
+        };
+        let mut store = store.lock().unwrap();
+        match store.reload_from(path) {
+            Ok(false) => {}
+            Ok(true) => {
+                log!(
+                    "paired devices changed on disk: {} paired",
+                    store.paired_clients().len()
+                );
+                for entry in self.clients.lock().unwrap().iter() {
+                    if !store.is_paired(&entry.pubkey) {
+                        log!("{} was removed: disconnecting", entry.name);
+                        entry.disconnect.send_replace(true);
+                    } else {
+                        let allow = store.can_control(&entry.pubkey);
+                        entry.control.send_if_modified(|v| {
+                            let changed = *v != allow;
+                            *v = allow;
+                            changed
+                        });
+                    }
+                }
+            }
+            Err(e) => log!("could not reload paired devices: {e}"),
+        }
+    }
+
     /// Change the pairing store and save it when the change took effect.
     fn with_store(&self, f: impl FnOnce(&mut PairingStore) -> bool, what: &str) -> bool {
         let Some((store, path)) = &*self.pairing.lock().unwrap() else {
             return false;
         };
         let mut store = store.lock().unwrap();
+        sync_from_disk(&mut store, path.as_deref());
         let changed = f(&mut store);
         if changed
             && let Some(path) = path
@@ -634,6 +683,16 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
 
     let controls = config.controls.clone();
     controls.attach_pairing_store(store.clone(), paired_path.clone());
+    if paired_path.is_some() {
+        let controls = controls.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(PAIRING_RELOAD_INTERVAL);
+            while !controls.is_shutdown_requested() {
+                tick.tick().await;
+                controls.reload_pairings();
+            }
+        });
+    }
 
     let _mdns = if std::env::var("STREAMBEAM_NO_MDNS").is_err() {
         let ips: Vec<_> = addrs
@@ -928,7 +987,9 @@ async fn handle_client(
     // Remember which code a QR-verified client proved, so two devices racing
     // with the same code can't both be enrolled by one single-use token.
     let (verdict, token_at_eval) = {
-        let store = store.lock().unwrap();
+        let mut store = store.lock().unwrap();
+        // Another process may have removed this device a moment ago.
+        sync_from_disk(&mut store, paired_store.as_deref());
         (
             store.evaluate_hello(client_pk, pair_proof, &exporter),
             store.active_token(),
@@ -939,6 +1000,7 @@ async fn handle_client(
         HelloVerdict::AcceptedKnown => {
             log!("known client: {client_name}");
             let mut store = store.lock().unwrap();
+            sync_from_disk(&mut store, paired_store.as_deref());
             if store.touch(&client_pk, &client_name)
                 && let Some(path) = &paired_store
                 && let Err(e) = store.save_to(path)
@@ -1024,6 +1086,7 @@ async fn handle_client(
             if proof_verified {
                 let committed = {
                     let mut store = store.lock().unwrap();
+                    sync_from_disk(&mut store, paired_store.as_deref());
                     let still_valid =
                         store.active_token().is_some() && store.active_token() == token_at_eval;
                     if still_valid {
@@ -1046,10 +1109,9 @@ async fn handle_client(
             } else {
                 // Interactive trust-on-first-use: the person approved it, but
                 // the QR code stays valid for the device it was meant for.
-                store
-                    .lock()
-                    .unwrap()
-                    .enroll_approved(client_pk, &client_name);
+                let mut store = store.lock().unwrap();
+                sync_from_disk(&mut store, paired_store.as_deref());
+                store.enroll_approved(client_pk, &client_name);
             }
             log!("paired new client: {client_name}");
             if let Some(path) = &paired_store {

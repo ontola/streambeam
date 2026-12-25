@@ -108,6 +108,19 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('explains when the Windows service runs the host', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: AccessPage(hostName: 'Mancave', managedByService: true),
+      ),
+    );
+    expect(find.textContaining('background service'), findsOneWidget);
+    expect(find.text('Pixel 9'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('relative times read naturally', () {
     final now = DateTime(2026, 12, 25, 12);
     expect(relativeTime(now, now), 'just now');

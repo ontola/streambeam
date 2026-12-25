@@ -13,9 +13,19 @@ import 'ui.dart';
 /// closes any open connection and means it needs the QR code and a new
 /// approval to come back.
 class AccessPage extends StatefulWidget {
-  const AccessPage({required this.hostName, this.onPairAnother, super.key});
+  const AccessPage({
+    required this.hostName,
+    this.onPairAnother,
+    this.managedByService = false,
+    super.key,
+  });
 
   final String hostName;
+
+  /// The Windows service runs the host ("Allow access when locked"). The
+  /// list then comes from the shared pairing file and the service applies
+  /// changes within a few seconds; who is connected right now is unknown.
+  final bool managedByService;
 
   /// Shows this host's QR code. The page closes first so the dialog lands on
   /// the main screen.
@@ -199,6 +209,16 @@ class _AccessPageState extends State<AccessPage> {
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
+              if (widget.managedByService) ...[
+                const SizedBox(height: 12),
+                const StatusNotice(
+                  message:
+                      'The background service runs sharing while "Allow '
+                      'access when locked" is on. Changes here reach it '
+                      'within a few seconds; whether a device is connected '
+                      'right now isn\'t shown.',
+                ),
+              ],
               const SizedBox(height: 16),
               if (_error != null)
                 StatusNotice(message: _error!, isError: true)
