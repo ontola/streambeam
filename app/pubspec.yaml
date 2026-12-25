@@ -87,6 +87,8 @@ flutter:
   assets:
     - assets/streambeam-logo.svg
     - assets/tray_icon.ico
+    - assets/tray_icon.png
+    - assets/tray_icon_template.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
