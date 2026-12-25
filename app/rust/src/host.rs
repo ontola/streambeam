@@ -79,6 +79,18 @@ pub struct HostSnapshot {
     pub pending_approval: Option<HostPairRequest>,
 }
 
+/// A device that may connect without asking again, connected or not.
+#[derive(Debug, Clone)]
+pub struct PairedDevice {
+    pub name: String,
+    pub pubkey: Vec<u8>,
+    pub fingerprint: String,
+    pub can_control: bool,
+    pub connected: bool,
+    pub paired_unix: Option<u64>,
+    pub last_seen_unix: Option<u64>,
+}
+
 static APPROVAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn start(
@@ -355,6 +367,78 @@ pub fn set_client_control(addr: &str, allow: bool) -> Result<bool, String> {
 pub fn forget_client(addr: &str) -> Result<bool, String> {
     let addr: SocketAddr = addr.parse().map_err(|e| format!("invalid address: {e}"))?;
     with_controls(|c| c.forget(addr))
+}
+
+/// Every paired device, connected ones first, then the most recently seen.
+///
+/// When this app isn't running the host (the Windows service is, or it is
+/// stopped), the list comes from `paired.json`, which a running host picks up
+/// within a couple of seconds. Connection state is unknown then.
+pub fn paired_devices() -> Result<Vec<PairedDevice>, String> {
+    let (paired, live): (Vec<streambeam_host::PairedClient>, Vec<[u8; 32]>) =
+        match with_controls(|c| (c.paired_devices(), c.clients())) {
+            Ok((paired, clients)) => (paired, clients.iter().map(|c| c.pubkey).collect()),
+            Err(_) => (load_paired_file()?.paired_clients().to_vec(), Vec::new()),
+        };
+    let mut devices: Vec<PairedDevice> = paired
+        .into_iter()
+        .map(|p| PairedDevice {
+            fingerprint: streambeam_host::fingerprint(&p.pubkey),
+            connected: live.contains(&p.pubkey),
+            name: p.name,
+            pubkey: p.pubkey.to_vec(),
+            can_control: p.can_control,
+            paired_unix: p.paired_unix,
+            last_seen_unix: p.last_seen_unix,
+        })
+        .collect();
+    devices.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then(b.last_seen_unix.cmp(&a.last_seen_unix))
+            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(devices)
+}
+
+/// The pairing file a host started by this app, or the Windows service
+/// (`WorkerDataDir`, the same `%APPDATA%\streambeam`), uses.
+fn paired_file() -> std::path::PathBuf {
+    crate::store::data_dir().join("paired.json")
+}
+
+fn load_paired_file() -> Result<streambeam_net::PairingStore, String> {
+    streambeam_net::PairingStore::load_from(&paired_file()).map_err(|e| e.to_string())
+}
+
+/// Change `paired.json` directly, for when no host runs in this app.
+fn edit_paired_file(
+    f: impl FnOnce(&mut streambeam_net::PairingStore) -> bool,
+) -> Result<bool, String> {
+    let mut store = load_paired_file()?;
+    let changed = f(&mut store);
+    if changed {
+        store.save_to(&paired_file()).map_err(|e| e.to_string())?;
+    }
+    Ok(changed)
+}
+
+fn device_key(pubkey: &[u8]) -> Result<[u8; 32], String> {
+    pubkey
+        .try_into()
+        .map_err(|_| format!("invalid device key ({} bytes)", pubkey.len()))
+}
+
+pub fn forget_device(pubkey: &[u8]) -> Result<bool, String> {
+    let key = device_key(pubkey)?;
+    with_controls(|c| c.forget_device(&key))
+        .or_else(|_| edit_paired_file(|store| store.forget(&key)))
+}
+
+pub fn set_device_control(pubkey: &[u8], allow: bool) -> Result<bool, String> {
+    let key = device_key(pubkey)?;
+    with_controls(|c| c.set_device_control(&key, allow))
+        .or_else(|_| edit_paired_file(|store| store.set_can_control(&key, allow)))
 }
 
 /// The pending pairing request, if any, as `(id, client_name)` — used by the

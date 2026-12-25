@@ -222,3 +222,78 @@ async fn view_only_devices_are_told_and_it_persists() {
     .expect("known device reconnects");
     assert!(!session.can_control, "the reconnect must report view-only");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_can_be_managed_while_offline() {
+    let host = start_host("offline", false);
+    let payload = host.first.encode_payload().unwrap();
+    let id = client_identity(&host.dir, "tablet");
+    let session = connect_as_identity(&payload, "tablet", Some(&id), fallback_video_caps())
+        .await
+        .expect("headless QR pairing");
+    drop(session);
+
+    // Wait for the host to notice the device is gone.
+    for _ in 0..100 {
+        if host.controls.clients().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let devices = host.controls.paired_devices();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].name, "tablet");
+    assert!(devices[0].paired_unix.is_some());
+    assert!(devices[0].last_seen_unix.is_some());
+    let key = devices[0].pubkey;
+
+    // View-only and removal work without a live connection.
+    assert!(host.controls.set_device_control(&key, false));
+    assert!(!host.controls.paired_devices()[0].can_control);
+    assert!(host.controls.forget_device(&key));
+    assert!(host.controls.paired_devices().is_empty());
+    let paired = std::fs::read_to_string(host.dir.join("paired.json")).unwrap();
+    assert!(!paired.contains("tablet"), "{paired}");
+
+    // A removed device can't get back in without the QR code.
+    let back = connect_known(
+        host.first.host_pubkey,
+        host.addr(),
+        "tablet",
+        &id,
+        fallback_video_caps(),
+    )
+    .await;
+    assert!(back.is_err(), "a removed device must not reconnect");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_device_in_paired_json_disconnects_it() {
+    let host = start_host("outside-edit", false);
+    let payload = host.first.encode_payload().unwrap();
+    let id = client_identity(&host.dir, "laptop");
+    let session = connect_as_identity(&payload, "laptop", Some(&id), fallback_video_caps())
+        .await
+        .expect("headless QR pairing");
+    assert_eq!(host.controls.clients().len(), 1);
+
+    // Another process (the app, while the Windows service is the host)
+    // removes the device from paired.json.
+    let path = host.dir.join("paired.json");
+    let mut store = streambeam_net::PairingStore::load_from(&path).unwrap();
+    let key = store.paired_clients()[0].pubkey;
+    assert!(store.forget(&key));
+    store.save_to(&path).unwrap();
+
+    let mut gone = false;
+    for _ in 0..100 {
+        if host.controls.clients().is_empty() && host.controls.paired_devices().is_empty() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone, "the host must drop a device removed on disk");
+    drop(session);
+}

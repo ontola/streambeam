@@ -39,6 +39,9 @@ abstract class StreambeamFfiApiImplPlatform
   HostPairRequest dco_decode_box_autoadd_host_pair_request(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   SavedHostInfo dco_decode_box_autoadd_saved_host_info(dynamic raw);
 
   @protected
@@ -60,6 +63,9 @@ abstract class StreambeamFfiApiImplPlatform
   HostPairRequest dco_decode_host_pair_request(dynamic raw);
 
   @protected
+  HostPairedDevice dco_decode_host_paired_device(dynamic raw);
+
+  @protected
   HostSnapshot dco_decode_host_snapshot(dynamic raw);
 
   @protected
@@ -76,6 +82,9 @@ abstract class StreambeamFfiApiImplPlatform
 
   @protected
   List<HostClientInfo> dco_decode_list_host_client_info(dynamic raw);
+
+  @protected
+  List<HostPairedDevice> dco_decode_list_host_paired_device(dynamic raw);
 
   @protected
   List<PlaybackDisplay> dco_decode_list_playback_display(dynamic raw);
@@ -100,6 +109,9 @@ abstract class StreambeamFfiApiImplPlatform
 
   @protected
   HostPairRequest? dco_decode_opt_box_autoadd_host_pair_request(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   SavedHostInfo? dco_decode_opt_box_autoadd_saved_host_info(dynamic raw);
@@ -162,6 +174,9 @@ abstract class StreambeamFfiApiImplPlatform
   );
 
   @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   SavedHostInfo sse_decode_box_autoadd_saved_host_info(
     SseDeserializer deserializer,
   );
@@ -187,6 +202,9 @@ abstract class StreambeamFfiApiImplPlatform
   HostPairRequest sse_decode_host_pair_request(SseDeserializer deserializer);
 
   @protected
+  HostPairedDevice sse_decode_host_paired_device(SseDeserializer deserializer);
+
+  @protected
   HostSnapshot sse_decode_host_snapshot(SseDeserializer deserializer);
 
   @protected
@@ -205,6 +223,11 @@ abstract class StreambeamFfiApiImplPlatform
 
   @protected
   List<HostClientInfo> sse_decode_list_host_client_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<HostPairedDevice> sse_decode_list_host_paired_device(
     SseDeserializer deserializer,
   );
 
@@ -237,6 +260,9 @@ abstract class StreambeamFfiApiImplPlatform
   HostPairRequest? sse_decode_opt_box_autoadd_host_pair_request(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   SavedHostInfo? sse_decode_opt_box_autoadd_saved_host_info(
@@ -314,6 +340,12 @@ abstract class StreambeamFfiApiImplPlatform
   );
 
   @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_saved_host_info(
     SavedHostInfo self,
     SseSerializer serializer,
@@ -353,6 +385,12 @@ abstract class StreambeamFfiApiImplPlatform
   );
 
   @protected
+  void sse_encode_host_paired_device(
+    HostPairedDevice self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_host_snapshot(HostSnapshot self, SseSerializer serializer);
 
   @protected
@@ -373,6 +411,12 @@ abstract class StreambeamFfiApiImplPlatform
   @protected
   void sse_encode_list_host_client_info(
     List<HostClientInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_host_paired_device(
+    List<HostPairedDevice> self,
     SseSerializer serializer,
   );
 
@@ -415,6 +459,12 @@ abstract class StreambeamFfiApiImplPlatform
   @protected
   void sse_encode_opt_box_autoadd_host_pair_request(
     HostPairRequest? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
     SseSerializer serializer,
   );
 
