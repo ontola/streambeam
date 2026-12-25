@@ -27,6 +27,15 @@ class MainFlutterWindow: NSWindow, UNUserNotificationCenterDelegate {
   private var activeCaptureRevision: UInt32?
   private var failedCaptureRevision: UInt32?
   private let discovery = StreamBeamDiscovery()
+  private var windowChromeChannel: FlutterMethodChannel?
+  /// Height of the Flutter bar the traffic lights sit in (lib/window_chrome.dart).
+  private var titleBarHeight: CGFloat = 52
+
+  // Setting the title makes AppKit lay the title bar out again, which puts
+  // the traffic lights back at their default spot.
+  override var title: String {
+    didSet { layoutTrafficLights() }
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -42,6 +51,7 @@ class MainFlutterWindow: NSWindow, UNUserNotificationCenterDelegate {
     setUpMouseCapture(flutterViewController)
     setUpDeviceChannel(flutterViewController)
     setUpScreencastChannel(flutterViewController)
+    setUpWindowChrome(flutterViewController)
     startCaptureDemandPolling()
 
     super.awakeFromNib()
@@ -506,5 +516,91 @@ class MainFlutterWindow: NSWindow, UNUserNotificationCenterDelegate {
       }
     }
     videoChannel = channel
+  }
+}
+
+// MARK: - Merged title bar
+
+/// StreamBeam's own top bar is the title bar (lib/window_chrome.dart): the
+/// native one is transparent, the Flutter view runs underneath it, and the
+/// traffic lights are moved down so they sit centred in the Flutter bar.
+extension MainFlutterWindow {
+  fileprivate static let trafficLightsLeading: CGFloat = 20
+
+  fileprivate func setUpWindowChrome(_ controller: FlutterViewController) {
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
+    styleMask.insert(.fullSizeContentView)
+
+    let registrar = controller.registrar(forPlugin: "StreamBeamWindowChrome")
+    let channel = FlutterMethodChannel(
+      name: "streambeam/window_chrome",
+      binaryMessenger: registrar.messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { return }
+      switch call.method {
+      case "setTitleBarHeight":
+        if let height = call.arguments as? Double, height > 0 {
+          self.titleBarHeight = CGFloat(height)
+          self.layoutTrafficLights()
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    windowChromeChannel = channel
+
+    // AppKit re-lays the title bar out on these and resets the buttons.
+    let relayout: [NSNotification.Name] = [
+      NSWindow.didResizeNotification,
+      NSWindow.didEndLiveResizeNotification,
+      NSWindow.didExitFullScreenNotification,
+      NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification,
+      NSWindow.didChangeBackingPropertiesNotification,
+    ]
+    for name in relayout {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(trafficLightsNeedLayout),
+        name: name, object: self)
+    }
+    layoutTrafficLights()
+  }
+
+  @objc fileprivate func trafficLightsNeedLayout() {
+    layoutTrafficLights()
+    // Some of these fire before AppKit's own layout pass; redo it after.
+    DispatchQueue.main.async { [weak self] in self?.layoutTrafficLights() }
+  }
+
+  /// Grows the (transparent) title bar container to the Flutter bar's height
+  /// and centres the three buttons in it vertically.
+  fileprivate func layoutTrafficLights() {
+    if styleMask.contains(.fullScreen) { return }
+    guard
+      let close = standardWindowButton(.closeButton),
+      let mini = standardWindowButton(.miniaturizeButton),
+      let zoom = standardWindowButton(.zoomButton),
+      let titlebar = close.superview,
+      let container = titlebar.superview
+    else { return }
+
+    let height = titleBarHeight
+    var containerFrame = container.frame
+    containerFrame.size.height = height
+    containerFrame.origin.y = frame.height - height
+    container.frame = containerFrame
+    titlebar.frame = NSRect(x: 0, y: 0, width: containerFrame.width, height: height)
+
+    let spacing = mini.frame.minX - close.frame.minX
+    let step = spacing > 0 ? spacing : 20
+    for (index, button) in [close, mini, zoom].enumerated() {
+      let y = ((height - button.frame.height) / 2).rounded()
+      button.setFrameOrigin(
+        NSPoint(
+          x: MainFlutterWindow.trafficLightsLeading + CGFloat(index) * step,
+          y: y))
+    }
   }
 }

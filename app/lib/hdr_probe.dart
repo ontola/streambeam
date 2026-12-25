@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'window_chrome.dart';
+
 /// Debug-only screen answering one question: can this app put HDR on screen?
 ///
 /// See `docs/HDR.md`. Passthrough is worthless if the picture can only be
@@ -51,7 +53,7 @@ class _HdrProbeScreenState extends State<HdrProbeScreen> {
     final engaged = headroom is num && headroom > 1.0;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('HDR (EDR) probe')),
+      appBar: const WindowAppBar(title: Text('HDR (EDR) probe')),
       body: Column(
         children: [
           const Expanded(
@@ -88,7 +90,9 @@ class _HdrProbeScreenState extends State<HdrProbeScreen> {
                             ? 'EDR engaged — headroom $headroom×'
                             : 'EDR not engaged (headroom ${headroom ?? "?"})',
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: engaged ? Colors.green : theme.colorScheme.error,
+                          color: engaged
+                              ? Colors.green
+                              : theme.colorScheme.error,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -96,8 +100,9 @@ class _HdrProbeScreenState extends State<HdrProbeScreen> {
                       Expanded(
                         child: Text(
                           _error!,
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: theme.colorScheme.error),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
                         ),
                       ),
                   ],

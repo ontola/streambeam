@@ -25,6 +25,7 @@ import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 import 'stream_player.dart';
 import 'ui.dart';
+import 'window_chrome.dart';
 
 final _githubRepoUrl = Uri.parse('https://github.com/ontola/streambeam');
 final _githubReleasesUrl = Uri.parse(
@@ -97,9 +98,10 @@ List<Widget> _appBarActions() => [
 ];
 
 /// The shared top bar (logo + "StreamBeam" + GitHub link), identical on every
-/// tab so the header doesn't change as you switch between Watch and Beam.
-AppBar streamBeamAppBar() {
-  return AppBar(title: _appBarTitle(), actions: _appBarActions());
+/// tab so the header doesn't change as you switch between Watch and Beam. On
+/// macOS and Windows it doubles as the window's title bar (window_chrome.dart).
+PreferredSizeWidget streamBeamAppBar() {
+  return WindowAppBar(title: _appBarTitle(), actions: _appBarActions());
 }
 
 /// True while a tab is showing fullscreen content (the video player), so the
@@ -271,11 +273,13 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     await windowManager.ensureInitialized();
-    const windowOptions = WindowOptions(
+    await initWindowChrome();
+    final windowOptions = WindowOptions(
       size: Size(480, 720),
       minimumSize: Size(400, 600),
       center: true,
       title: 'StreamBeam',
+      titleBarStyle: initialTitleBarStyle,
     );
     windowManager.waitUntilReadyToShow(windowOptions, () async {
       await windowManager.show();
@@ -341,9 +345,12 @@ class StreamBeamApp extends StatelessWidget {
         final colors = Theme.of(context).colorScheme;
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: _systemUiStyle(colors),
-          child: UpdateBarHost(
-            streaming: appImmersive,
-            child: child ?? const SizedBox.shrink(),
+          child: WindowChromeFrame(
+            immersive: appImmersive,
+            child: UpdateBarHost(
+              streaming: appImmersive,
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
         );
       },
@@ -1962,19 +1969,20 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     final showConnectingOverlay =
         _busy && !_showVideo && _desktopTextureId == null;
 
-    // The header eats a big chunk of the (already scarce, especially in
-    // landscape) vertical space if pinned, so it floats away on scroll down
-    // and reappears on scroll up instead — see AppShell in beam_page.dart for
-    // the Watch/Beam tab bar's own landscape-rail treatment.
+    // On phones the header eats a big chunk of the (already scarce,
+    // especially in landscape) vertical space if pinned, so it floats away on
+    // scroll down and reappears on scroll up instead. On macOS and Windows it
+    // is also the window's title bar, so it stays put (Scaffold.appBar below).
     final scrollView = CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
-        SliverAppBar(
-          title: _appBarTitle(),
-          actions: _appBarActions(),
-          floating: true,
-          snap: true,
-        ),
+        if (!mergedTitleBar)
+          SliverAppBar(
+            title: _appBarTitle(),
+            actions: _appBarActions(),
+            floating: true,
+            snap: true,
+          ),
         SliverPadding(
           padding: const EdgeInsets.all(16),
           sliver: SliverToBoxAdapter(
@@ -2113,6 +2121,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
         }
       },
       child: Scaffold(
+        appBar: mergedTitleBar ? streamBeamAppBar() : null,
         body: Stack(
           children: [
             SafeArea(
