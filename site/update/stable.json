@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "payload": "{\n  \"product\": \"streambeam-desktop\",\n  \"channel\": \"stable\",\n  \"version\": \"0.2.1\",\n  \"notes_url\": \"https://github.com/ontola/streambeam/releases/tag/v0.2.1\",\n  \"assets\": {\n    \"macos-arm64\": {\n      \"url\": \"https://github.com/ontola/streambeam/releases/download/v0.2.1/StreamBeam-0.2.1-macos-arm64.zip\",\n      \"sha256\": \"0efc9ac39ae07555888356d8f6938bac05718b5722fd1c5041de837928679096\",\n      \"size\": 16459461\n    },\n    \"macos-x86_64\": {\n      \"url\": \"https://github.com/ontola/streambeam/releases/download/v0.2.1/StreamBeam-0.2.1-macos-x86_64.zip\",\n      \"sha256\": \"48f71b4764d48df5903ae93729ac75032f4aab0ad6a88b9f5c7fc8abfe848717\",\n      \"size\": 18066485\n    },\n    \"windows-x64\": {\n      \"url\": \"https://github.com/ontola/streambeam/releases/download/v0.2.1/StreamBeam-0.2.1-windows-x64.zip\",\n      \"sha256\": \"ca238e9d3da3c9494f51b1424f99d8be73e0fb06319adb6c0b05528baa1ea360\",\n      \"size\": 21023859\n    }\n  }\n}",
+  "signatures": [
+    {
+      "key": "HcCAy8gfUOZKRCMWb3DVbwWSLlvp8xFdaYkI0idmhyc=",
+      "sig": "w7S5xU+5ezf2ghiW93MYA0XygTgCRf31hd1/2yCOsQ07tGcZDrS8CeoQkJSezGyWPOG0XCxRzQVP7mIQ3c/yBA=="
+    }
+  ]
+}
