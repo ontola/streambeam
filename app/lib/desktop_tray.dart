@@ -28,8 +28,10 @@ class DesktopTray with TrayListener, WindowListener {
   BigInt? _raisedForRequest;
 
   /// Best-effort: a tray failure must not stop the app from starting. Without
-  /// a tray, closing the window quits as before, so the app can't end up
-  /// running with no way to reach it.
+  /// a tray on Windows and Linux, closing the window quits as before, so the
+  /// app can't end up running with no way to reach it. On macOS the app keeps
+  /// running either way (AppDelegate), as Mac apps do: the Dock icon brings
+  /// the window back.
   Future<void> init() async {
     if (!supported) return;
     try {
