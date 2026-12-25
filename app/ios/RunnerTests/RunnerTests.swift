@@ -31,9 +31,14 @@ final class RunnerTests: XCTestCase {
       codecConfig: try fixture("config"), codec: "h264", width: 640, height: 360),
       decoder.lastSetupFailure ?? "configuration failed")
     decoder.decode(frame: try fixture("keyframe"))
+    // The notification hops through the main queue. On a loaded CI runner one
+    // run-loop pass can block on the host app for longer than the deadline, so
+    // also require a minimum number of passes before giving up.
     let deadline = Date().addingTimeInterval(5)
-    while registry.notifications == 0 && Date() < deadline {
+    var passes = 0
+    while registry.notifications == 0 && (Date() < deadline || passes < 100) {
       RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+      passes += 1
     }
     let pixels = try XCTUnwrap(decoder.copyPixelBuffer()?.takeRetainedValue(),
       "iOS decoder received a valid frame but produced no visible texture")

@@ -190,6 +190,13 @@ class MainFlutterWindow: NSWindow, UNUserNotificationCenterDelegate {
       case "openPermissionSettings":
         let args = call.arguments as? [String: Any]
         let permission = args?["permission"] as? String
+        // macOS lists an app in these panes only after the app has asked for
+        // access, so ask first. Both calls are no-ops once access is granted.
+        if permission == "screenRecording" {
+          _ = CGRequestScreenCaptureAccess()
+        } else {
+          _ = CGRequestPostEventAccess()
+        }
         let pane = permission == "screenRecording"
           ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
         if let url = URL(

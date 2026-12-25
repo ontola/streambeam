@@ -604,9 +604,9 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
               '3. Enable “Use StreamBeam” and confirm the warning.\n\n'
               'StreamBeam only uses this while a paired device controls this screen.'
         : screenRecording
-        ? 'Open System Settings → Privacy & Security → Screen & System Audio Recording, then enable StreamBeam.\n\n'
+        ? 'Open System Settings → Privacy & Security → Screen & System Audio Recording, then enable StreamBeam. If it is not listed, click + and choose StreamBeam in Applications.\n\n'
               'If access still fails while enabled, remove the old StreamBeam entry and add the currently installed app again. Then restart StreamBeam.'
-        : 'Open System Settings → Privacy & Security → Accessibility, then enable StreamBeam.\n\n'
+        : 'Open System Settings → Privacy & Security → Accessibility, then enable StreamBeam. If it is not listed, click + and choose StreamBeam in Applications.\n\n'
               'This lets paired devices send mouse and keyboard input to this Mac.';
     if (!mounted) return;
     final open = await showDialog<bool>(
