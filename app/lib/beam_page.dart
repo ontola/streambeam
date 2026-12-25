@@ -7,6 +7,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import 'access_page.dart';
 import 'main.dart';
 import 'src/rust/api.dart';
 import 'stream_player.dart' show clipboardSyncText, readClipboardSync;
@@ -342,9 +343,14 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
     }
     final next = hostSnapshot();
     final secure = Platform.isWindows ? secureDesktopStatus() : 'unsupported';
+    int? paired;
+    try {
+      paired = next.running ? hostPairedDevices().length : null;
+    } catch (_) {}
     setState(() {
       _snap = next;
       _secureDesktop = secure;
+      _pairedCount = paired;
     });
     _syncViewerNotification(next.viewers);
     if (next.error != null && next.error!.isNotEmpty) {
@@ -668,6 +674,42 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
     }
   }
 
+  /// Devices that may connect without a new approval; `null` until known.
+  int? _pairedCount;
+
+  Future<void> _openAccessPage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AccessPage(
+          hostName: _snap.hostName,
+          onPairAnother: _snap.pairingLink == null
+              ? null
+              : () => unawaited(_showPairingQr()),
+        ),
+      ),
+    );
+    _refresh();
+  }
+
+  Widget _accessTile() {
+    final count = _pairedCount;
+    return ListTile(
+      leading: const Icon(Icons.admin_panel_settings_outlined),
+      title: const Text('Who can connect'),
+      subtitle: Text(
+        count == null
+            ? 'Devices that can reach this one'
+            : count == 0
+            ? 'No paired devices yet'
+            : count == 1
+            ? '1 paired device'
+            : '$count paired devices',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: _snap.running ? () => unawaited(_openAccessPage()) : null,
+    );
+  }
+
   Widget _buildThisDevice(BuildContext context) {
     final theme = Theme.of(context);
     final viewers = _snap.viewers;
@@ -840,6 +882,8 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
                 ),
                 const Divider(height: 1),
               ],
+              _accessTile(),
+              const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.qr_code_2),
                 title: const Text('Pair another device'),
@@ -1080,6 +1124,8 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
                         ...connectedDevicesSection,
                         const SizedBox(height: 12),
                       ],
+                      Card(clipBehavior: Clip.antiAlias, child: _accessTile()),
+                      const SizedBox(height: 12),
                       Card(
                         child: Padding(
                           padding: const EdgeInsets.all(16),

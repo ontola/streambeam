@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use streambeam_net::{
-    Advertiser, HelloVerdict, Identity, PairingStore, advertise_ips, export_pairing_secret,
-    peer_pubkey, read_msg, server_config, write_msg,
+    Advertiser, HelloVerdict, Identity, PairedClient, PairingStore, advertise_ips,
+    export_pairing_secret, peer_pubkey, read_msg, server_config, write_msg,
 };
 use streambeam_proto::control::{AudioParams, ClientMsg, HostInputMode, HostMsg};
 use streambeam_proto::fec::{encode_audio_packet, encode_video_frame};
@@ -280,48 +280,88 @@ impl HostControls {
     /// Close the connection *and* remove the pairing, so the device needs a
     /// fresh approval to reconnect.
     pub fn forget(&self, addr: SocketAddr) -> bool {
-        let pubkey = {
-            let clients = self.clients.lock().unwrap();
-            let Some(entry) = clients.iter().find(|c| c.addr == addr) else {
-                return false;
-            };
-            entry.disconnect.send_replace(true);
-            entry.pubkey
-        };
-        if let Some((store, path)) = &*self.pairing.lock().unwrap() {
-            let mut store = store.lock().unwrap();
-            store.forget(&pubkey);
-            if let Some(path) = path {
-                if let Err(e) = store.save_to(path) {
-                    log!("failed to persist forgotten client: {e}");
-                }
-            }
+        match self.pubkey_of(addr) {
+            Some(pubkey) => self.forget_device(&pubkey),
+            None => false,
         }
-        true
     }
 
     /// Make a paired device view-only (`allow = false`) or give it control
     /// back, persistently and for its live session. Returns `false` when no
     /// connected client has that address.
     pub fn set_can_control(&self, addr: SocketAddr, allow: bool) -> bool {
-        let pubkey = {
-            let clients = self.clients.lock().unwrap();
-            let Some(entry) = clients.iter().find(|c| c.addr == addr) else {
-                return false;
-            };
-            entry.control.send_replace(allow);
-            entry.pubkey
-        };
-        if let Some((store, path)) = &*self.pairing.lock().unwrap() {
-            let mut store = store.lock().unwrap();
-            store.set_can_control(&pubkey, allow);
-            if let Some(path) = path
-                && let Err(e) = store.save_to(path)
-            {
-                log!("failed to persist control permission: {e}");
-            }
+        match self.pubkey_of(addr) {
+            Some(pubkey) => self.set_device_control(&pubkey, allow),
+            None => false,
         }
-        true
+    }
+
+    fn pubkey_of(&self, addr: SocketAddr) -> Option<[u8; 32]> {
+        let clients = self.clients.lock().unwrap();
+        clients.iter().find(|c| c.addr == addr).map(|c| c.pubkey)
+    }
+
+    /// Every device that may connect without a new approval, connected or
+    /// not. Empty before `run()` has loaded the pairing store.
+    pub fn paired_devices(&self) -> Vec<PairedClient> {
+        match &*self.pairing.lock().unwrap() {
+            Some((store, _)) => store.lock().unwrap().paired_clients().to_vec(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Remove a device's pairing and close any connection it has open, so it
+    /// needs the QR code and a fresh approval to come back. Works whether or
+    /// not the device is connected. Returns `true` if anything was removed or
+    /// closed.
+    pub fn forget_device(&self, pubkey: &[u8; 32]) -> bool {
+        let closed = {
+            let clients = self.clients.lock().unwrap();
+            let mut closed = false;
+            for entry in clients.iter().filter(|c| &c.pubkey == pubkey) {
+                entry.disconnect.send_replace(true);
+                closed = true;
+            }
+            closed
+        };
+        let removed = self.with_store(|store| store.forget(pubkey), "forgotten client");
+        closed || removed
+    }
+
+    /// Make a paired device view-only (`allow = false`) or give it control
+    /// back, persistently and for any live session. Returns `false` when the
+    /// device is neither paired nor connected.
+    pub fn set_device_control(&self, pubkey: &[u8; 32], allow: bool) -> bool {
+        let live = {
+            let clients = self.clients.lock().unwrap();
+            let mut live = false;
+            for entry in clients.iter().filter(|c| &c.pubkey == pubkey) {
+                entry.control.send_replace(allow);
+                live = true;
+            }
+            live
+        };
+        let stored = self.with_store(
+            |store| store.set_can_control(pubkey, allow),
+            "control permission",
+        );
+        live || stored
+    }
+
+    /// Change the pairing store and save it when the change took effect.
+    fn with_store(&self, f: impl FnOnce(&mut PairingStore) -> bool, what: &str) -> bool {
+        let Some((store, path)) = &*self.pairing.lock().unwrap() else {
+            return false;
+        };
+        let mut store = store.lock().unwrap();
+        let changed = f(&mut store);
+        if changed
+            && let Some(path) = path
+            && let Err(e) = store.save_to(path)
+        {
+            log!("failed to persist {what}: {e}");
+        }
+        changed
     }
 
     pub fn is_discoverable(&self) -> bool {
@@ -898,6 +938,13 @@ async fn handle_client(
     match verdict {
         HelloVerdict::AcceptedKnown => {
             log!("known client: {client_name}");
+            let mut store = store.lock().unwrap();
+            if store.touch(&client_pk, &client_name)
+                && let Some(path) = &paired_store
+                && let Err(e) = store.save_to(path)
+            {
+                log!("failed to record last connection: {e}");
+            }
         }
         HelloVerdict::Rejected(reason) => {
             log!("pair rejected for {client_name}: {reason}");

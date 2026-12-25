@@ -16,10 +16,39 @@ pub struct PairedClient {
     /// field existed keep full control.
     #[serde(default = "default_can_control")]
     pub can_control: bool,
+    /// When the person approved this device (Unix seconds). `None` for
+    /// pairings stored before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_unix: Option<u64>,
+    /// When this device last connected (Unix seconds), for the "who can
+    /// connect" screen. `None` until its first connection on this build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_unix: Option<u64>,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn default_can_control() -> bool {
     true
+}
+
+impl PairedClient {
+    /// A device the person approved just now, with full control.
+    fn approved_now(pubkey: [u8; 32], name: &str) -> Self {
+        let now = now_unix();
+        Self {
+            pubkey,
+            name: name.to_owned(),
+            can_control: true,
+            paired_unix: Some(now),
+            last_seen_unix: Some(now),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -127,6 +156,21 @@ impl PairingStore {
         }
     }
 
+    /// Record that a paired device just connected, and refresh its name if
+    /// it now calls itself something else. Returns `false` for an unknown key.
+    pub fn touch(&mut self, pubkey: &[u8; 32], name: &str) -> bool {
+        match self.paired.iter_mut().find(|c| &c.pubkey == pubkey) {
+            Some(c) => {
+                c.last_seen_unix = Some(now_unix());
+                if !name.is_empty() && c.name != name {
+                    c.name = name.to_owned();
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Remove a previously paired client (host-initiated "remove device").
     /// Returns `true` if it was found. The client must send a fresh pairing
     /// proof and be re-approved to reconnect afterwards.
@@ -217,11 +261,8 @@ impl PairingStore {
         if self.is_paired(&client_pubkey) {
             return;
         }
-        self.paired.push(PairedClient {
-            pubkey: client_pubkey,
-            name: client_name.to_owned(),
-            can_control: true,
-        });
+        self.paired
+            .push(PairedClient::approved_now(client_pubkey, client_name));
     }
 
     /// Enroll a device the person approved interactively *without* a QR
@@ -231,11 +272,8 @@ impl PairingStore {
         if self.is_paired(&client_pubkey) {
             return;
         }
-        self.paired.push(PairedClient {
-            pubkey: client_pubkey,
-            name: client_name.to_owned(),
-            can_control: true,
-        });
+        self.paired
+            .push(PairedClient::approved_now(client_pubkey, client_name));
     }
 
     /// Validate and (if the proof is cryptographically verified) enroll in
@@ -302,6 +340,8 @@ mod tests {
             pubkey: [7u8; 32],
             name: "phone".into(),
             can_control: false,
+            paired_unix: Some(1_700_000_000),
+            last_seen_unix: None,
         });
         store.save_to(&path).unwrap();
 
@@ -309,6 +349,8 @@ mod tests {
         assert_eq!(loaded.paired_clients().len(), 1);
         assert_eq!(loaded.paired_clients()[0].name, "phone");
         assert!(!loaded.can_control(&[7u8; 32]));
+        assert_eq!(loaded.paired_clients()[0].paired_unix, Some(1_700_000_000));
+        assert_eq!(loaded.paired_clients()[0].last_seen_unix, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -318,5 +360,18 @@ mod tests {
         let json = r#"{"paired":[{"pubkey":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"name":"old"}]}"#;
         let file: PersistedPairing = serde_json::from_str(json).unwrap();
         assert!(file.paired[0].can_control);
+        assert_eq!(file.paired[0].paired_unix, None);
+    }
+
+    #[test]
+    fn touch_records_last_seen_and_new_name() {
+        let mut store = PairingStore::new();
+        store.enroll_approved([3u8; 32], "Pixel");
+        assert!(store.paired_clients()[0].paired_unix.is_some());
+        store.paired[0].last_seen_unix = None;
+        assert!(store.touch(&[3u8; 32], "Pixel 9"));
+        assert!(store.paired_clients()[0].last_seen_unix.is_some());
+        assert_eq!(store.paired_clients()[0].name, "Pixel 9");
+        assert!(!store.touch(&[4u8; 32], "other"));
     }
 }

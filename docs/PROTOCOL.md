@@ -190,6 +190,11 @@ held), clipboard text and `RequestPower`, and tells a v7 client through
 takes over the stream the host closes the old connection with the QUIC reason
 `superseded by new session`, which clients show as "another device took over".
 
+`paired.json` also records `paired_unix` and `last_seen_unix` (Unix seconds,
+both optional and omitted when unknown) for the host's "Who can connect"
+screen. A known device's `last_seen_unix` and name are refreshed each time it
+connects. These are host-local; nothing about them goes over the wire.
+
 ## Input events (S1)
 
 ```rust

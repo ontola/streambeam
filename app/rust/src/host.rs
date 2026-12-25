@@ -79,6 +79,18 @@ pub struct HostSnapshot {
     pub pending_approval: Option<HostPairRequest>,
 }
 
+/// A device that may connect without asking again, connected or not.
+#[derive(Debug, Clone)]
+pub struct PairedDevice {
+    pub name: String,
+    pub pubkey: Vec<u8>,
+    pub fingerprint: String,
+    pub can_control: bool,
+    pub connected: bool,
+    pub paired_unix: Option<u64>,
+    pub last_seen_unix: Option<u64>,
+}
+
 static APPROVAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn start(
@@ -355,6 +367,53 @@ pub fn set_client_control(addr: &str, allow: bool) -> Result<bool, String> {
 pub fn forget_client(addr: &str) -> Result<bool, String> {
     let addr: SocketAddr = addr.parse().map_err(|e| format!("invalid address: {e}"))?;
     with_controls(|c| c.forget(addr))
+}
+
+/// Every paired device, most recently seen first. Connected ones also take
+/// the name they connected with.
+pub fn paired_devices() -> Result<Vec<PairedDevice>, String> {
+    with_controls(|c| {
+        let live = c.clients();
+        let mut devices: Vec<PairedDevice> = c
+            .paired_devices()
+            .into_iter()
+            .map(|p| {
+                let connected = live.iter().any(|l| l.pubkey == p.pubkey);
+                PairedDevice {
+                    fingerprint: streambeam_host::fingerprint(&p.pubkey),
+                    name: p.name,
+                    pubkey: p.pubkey.to_vec(),
+                    can_control: p.can_control,
+                    connected,
+                    paired_unix: p.paired_unix,
+                    last_seen_unix: p.last_seen_unix,
+                }
+            })
+            .collect();
+        devices.sort_by(|a, b| {
+            b.connected
+                .cmp(&a.connected)
+                .then(b.last_seen_unix.cmp(&a.last_seen_unix))
+                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        devices
+    })
+}
+
+fn device_key(pubkey: &[u8]) -> Result<[u8; 32], String> {
+    pubkey
+        .try_into()
+        .map_err(|_| format!("invalid device key ({} bytes)", pubkey.len()))
+}
+
+pub fn forget_device(pubkey: &[u8]) -> Result<bool, String> {
+    let key = device_key(pubkey)?;
+    with_controls(|c| c.forget_device(&key))
+}
+
+pub fn set_device_control(pubkey: &[u8], allow: bool) -> Result<bool, String> {
+    let key = device_key(pubkey)?;
+    with_controls(|c| c.set_device_control(&key, allow))
 }
 
 /// The pending pairing request, if any, as `(id, client_name)` — used by the

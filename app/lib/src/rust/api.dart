@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `av1_for_platform_decoder`, `desktop_stream_loop`, `desktop_video_caps`, `play_stream_desktop_inner`, `play_stream_desktop_known_inner`, `receive_stats`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 BigInt playbackFramesRendered() =>
     StreambeamFfi.instance.api.crateApiPlaybackFramesRendered();
@@ -369,6 +369,24 @@ bool sessionCanControl() =>
 bool hostForgetClient({required String addr}) =>
     StreambeamFfi.instance.api.crateApiHostForgetClient(addr: addr);
 
+/// Every device that can connect to this host without asking again,
+/// connected ones first, then the most recently seen.
+List<HostPairedDevice> hostPairedDevices() =>
+    StreambeamFfi.instance.api.crateApiHostPairedDevices();
+
+/// Remove a device's access, connected or not: it is disconnected and needs
+/// the QR code and a new approval to come back.
+bool hostForgetDevice({required List<int> pubkey}) =>
+    StreambeamFfi.instance.api.crateApiHostForgetDevice(pubkey: pubkey);
+
+/// Make a paired device view-only (`allow = false`) or give it control back,
+/// connected or not.
+bool hostSetDeviceControl({required List<int> pubkey, required bool allow}) =>
+    StreambeamFfi.instance.api.crateApiHostSetDeviceControl(
+      pubkey: pubkey,
+      allow: allow,
+    );
+
 bool hostRespondPairing({required BigInt id, required bool allow}) =>
     StreambeamFfi.instance.api.crateApiHostRespondPairing(id: id, allow: allow);
 
@@ -549,6 +567,61 @@ class HostPairRequest {
           clientAddr == other.clientAddr &&
           proofVerified == other.proofVerified &&
           fingerprint == other.fingerprint;
+}
+
+/// A device that may connect to this host without a new approval.
+class HostPairedDevice {
+  /// The name it gave when it last connected; self-reported.
+  final String name;
+  final Uint8List pubkey;
+
+  /// Short form of the device key, e.g. `ab12-cd34-ef56`.
+  final String fingerprint;
+
+  /// `false` when it may only watch.
+  final bool canControl;
+
+  /// Connected to this host right now.
+  final bool connected;
+
+  /// When it was approved (Unix seconds); unknown for older pairings.
+  final PlatformInt64? pairedUnix;
+
+  /// When it last connected (Unix seconds); unknown until it reconnects.
+  final PlatformInt64? lastSeenUnix;
+
+  const HostPairedDevice({
+    required this.name,
+    required this.pubkey,
+    required this.fingerprint,
+    required this.canControl,
+    required this.connected,
+    this.pairedUnix,
+    this.lastSeenUnix,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      pubkey.hashCode ^
+      fingerprint.hashCode ^
+      canControl.hashCode ^
+      connected.hashCode ^
+      pairedUnix.hashCode ^
+      lastSeenUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostPairedDevice &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          pubkey == other.pubkey &&
+          fingerprint == other.fingerprint &&
+          canControl == other.canControl &&
+          connected == other.connected &&
+          pairedUnix == other.pairedUnix &&
+          lastSeenUnix == other.lastSeenUnix;
 }
 
 class HostSnapshot {
