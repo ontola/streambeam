@@ -18,6 +18,8 @@ class IdleApi extends StreambeamFfiApi {
   @override
   SavedHostInfo? crateApiLoadSavedHostInfo() => null;
   @override
+  List<SavedHostInfo> crateApiLoadKnownHostsInfo() => const [];
+  @override
   String? crateApiTakeRemoteClipboard() => null;
   @override
   String? crateApiHostTakeRemoteClipboard() => null;

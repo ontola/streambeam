@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `av1_for_platform_decoder`, `desktop_stream_loop`, `desktop_video_caps`, `play_stream_desktop_inner`, `play_stream_desktop_known_inner`, `receive_stats`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 BigInt playbackFramesRendered() =>
     StreambeamFfi.instance.api.crateApiPlaybackFramesRendered();
@@ -180,8 +180,23 @@ String streambeamVersion() =>
 
 String? savedHostLabel() => StreambeamFfi.instance.api.crateApiSavedHostLabel();
 
+/// The host used last (reconnect target).
 SavedHostInfo? loadSavedHostInfo() =>
     StreambeamFfi.instance.api.crateApiLoadSavedHostInfo();
+
+/// Every host this device has paired with or connected to, most recent
+/// first, so the device list can tell which computers already trust it.
+List<SavedHostInfo> loadKnownHostsInfo() =>
+    StreambeamFfi.instance.api.crateApiLoadKnownHostsInfo();
+
+/// Forget one known host by its public key.
+Future<void> forgetKnownHost({required List<int> hostPubkey}) =>
+    StreambeamFfi.instance.api.crateApiForgetKnownHost(hostPubkey: hostPubkey);
+
+/// Send Wake-on-LAN magic packets at one known host. Returns false when no
+/// wake facts are cached for it.
+bool wakeKnownHost({required List<int> hostPubkey}) =>
+    StreambeamFfi.instance.api.crateApiWakeKnownHost(hostPubkey: hostPubkey);
 
 /// Persist host pubkey/addrs from a scanned `sbm1:` payload for later reconnect.
 Future<void> saveHostFromPayload({required String payload}) =>
@@ -736,16 +751,24 @@ class SavedHostInfo {
   final List<String> addrs;
   final Uint8List hostPubkey;
 
+  /// Wake-on-LAN facts are cached for this host.
+  final bool canWake;
+
   const SavedHostInfo({
     required this.name,
     required this.port,
     required this.addrs,
     required this.hostPubkey,
+    required this.canWake,
   });
 
   @override
   int get hashCode =>
-      name.hashCode ^ port.hashCode ^ addrs.hashCode ^ hostPubkey.hashCode;
+      name.hashCode ^
+      port.hashCode ^
+      addrs.hashCode ^
+      hostPubkey.hashCode ^
+      canWake.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -755,7 +778,8 @@ class SavedHostInfo {
           name == other.name &&
           port == other.port &&
           addrs == other.addrs &&
-          hostPubkey == other.hostPubkey;
+          hostPubkey == other.hostPubkey &&
+          canWake == other.canWake;
 }
 
 class StreamStats {
