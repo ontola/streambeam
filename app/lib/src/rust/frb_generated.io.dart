@@ -94,6 +94,9 @@ abstract class StreambeamFfiApiImplPlatform
   List<RumbleCommand> dco_decode_list_rumble_command(dynamic raw);
 
   @protected
+  List<SavedHostInfo> dco_decode_list_saved_host_info(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -225,6 +228,11 @@ abstract class StreambeamFfiApiImplPlatform
 
   @protected
   List<RumbleCommand> sse_decode_list_rumble_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SavedHostInfo> sse_decode_list_saved_host_info(
     SseDeserializer deserializer,
   );
 
@@ -404,6 +412,12 @@ abstract class StreambeamFfiApiImplPlatform
   @protected
   void sse_encode_list_rumble_command(
     List<RumbleCommand> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_saved_host_info(
+    List<SavedHostInfo> self,
     SseSerializer serializer,
   );
 

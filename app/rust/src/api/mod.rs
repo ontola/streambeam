@@ -3,8 +3,8 @@ pub mod update;
 use std::time::Duration;
 
 use streambeam_core::{
-    FrameReassembler, SavedHost, clear_saved_host, connect_as_identity, load_saved_host,
-    save_saved_host,
+    FrameReassembler, SavedHost, clear_saved_host, connect_as_identity, load_known_hosts,
+    load_saved_host, save_saved_host,
 };
 use streambeam_proto::media::{CHANNEL_AUDIO, MEDIA_HEADER_LEN, MediaHeader};
 
@@ -382,19 +382,68 @@ pub struct SavedHostInfo {
     pub port: u16,
     pub addrs: Vec<String>,
     pub host_pubkey: Vec<u8>,
+    /// Wake-on-LAN facts are cached for this host.
+    pub can_wake: bool,
 }
 
-#[flutter_rust_bridge::frb(sync)]
-pub fn load_saved_host_info() -> Option<SavedHostInfo> {
-    load_saved_host(&saved_host_path()).ok().flatten().map(|h| {
+impl From<SavedHost> for SavedHostInfo {
+    fn from(h: SavedHost) -> Self {
         let primary = h.primary_addr();
         SavedHostInfo {
             name: h.host_name,
             port: primary.map(|a| a.port()).unwrap_or(47989),
             addrs: h.addrs.iter().map(|a| a.ip().to_string()).collect(),
             host_pubkey: h.host_pubkey.to_vec(),
+            can_wake: h.mac.is_some(),
         }
-    })
+    }
+}
+
+/// The host used last (reconnect target).
+#[flutter_rust_bridge::frb(sync)]
+pub fn load_saved_host_info() -> Option<SavedHostInfo> {
+    load_saved_host(&saved_host_path())
+        .ok()
+        .flatten()
+        .map(SavedHostInfo::from)
+}
+
+/// Every host this device has paired with or connected to, most recent
+/// first, so the device list can tell which computers already trust it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn load_known_hosts_info() -> Vec<SavedHostInfo> {
+    load_known_hosts(&saved_host_path())
+        .into_iter()
+        .map(SavedHostInfo::from)
+        .collect()
+}
+
+/// Forget one known host by its public key.
+#[flutter_rust_bridge::frb]
+pub fn forget_known_host(host_pubkey: Vec<u8>) -> Result<(), String> {
+    let key: [u8; 32] = host_pubkey
+        .try_into()
+        .map_err(|_| "host public key must be 32 bytes".to_string())?;
+    streambeam_core::forget_known_host(&saved_host_path(), &key).map_err(|e| e.to_string())
+}
+
+/// Send Wake-on-LAN magic packets at one known host. Returns false when no
+/// wake facts are cached for it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn wake_known_host(host_pubkey: Vec<u8>) -> bool {
+    let Some(host) = load_known_hosts(&saved_host_path())
+        .into_iter()
+        .find(|h| h.host_pubkey.as_slice() == host_pubkey.as_slice())
+    else {
+        return false;
+    };
+    let Some(mac) = host.mac else { return false };
+    std::thread::spawn(move || {
+        if let Err(e) = streambeam_core::send_magic_packets(mac, host.wol_broadcast) {
+            log::warn!("wake_known_host: {e}");
+        }
+    });
+    true
 }
 
 /// Persist host pubkey/addrs from a scanned `sbm1:` payload for later reconnect.

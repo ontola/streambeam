@@ -12,6 +12,18 @@ import 'widget_test.dart' show IdleApi;
 
 class _PairingApi extends IdleApi {
   SavedHostInfo? saved;
+
+  /// Hosts paired earlier, besides the one used last.
+  List<SavedHostInfo> others = [];
+  final List<DiscoveredHost> discovered = [
+    DiscoveredHost(
+      name: 'MacBook Pro',
+      port: 47989,
+      addrs: ['192.168.0.76'],
+      hostPubkey: Uint8List.fromList(List.filled(32, 7)),
+      platform: 'macos',
+    ),
+  ];
   // No event is emitted until playback subscribes. A broadcast controller also
   // closes when an earlier assertion fails before that subscription exists;
   // a single-subscription controller would hang teardown and hide the failure.
@@ -21,18 +33,12 @@ class _PairingApi extends IdleApi {
   @override
   Future<List<DiscoveredHost>> crateApiDiscoverHosts({
     required int timeoutMs,
-  }) async => [
-    DiscoveredHost(
-      name: 'MacBook Pro',
-      port: 47989,
-      addrs: ['192.168.0.76'],
-      hostPubkey: Uint8List.fromList(List.filled(32, 7)),
-      platform: 'macos',
-    ),
-  ];
+  }) async => discovered;
 
   @override
   SavedHostInfo? crateApiLoadSavedHostInfo() => saved;
+  @override
+  List<SavedHostInfo> crateApiLoadKnownHostsInfo() => [?saved, ...others];
   @override
   void crateApiStopPlayback() {}
   @override
@@ -82,18 +88,22 @@ void main() {
 
   setUp(() {
     api = _PairingApi();
+    // One isolate runs every test in this file; let each install its own mock.
+    // ignore: invalid_use_of_internal_member
+    StreambeamFfi.instance.resetState();
     StreambeamFfi.initMock(api: api);
     messenger.setMockMethodCallHandler(
       discovery,
       (call) async => call.method == 'getHosts'
           ? [
-              {
-                'name': 'MacBook Pro',
-                'port': 47989,
-                'addrs': ['192.168.0.76'],
-                'pubkey': pubkey,
-                'platform': 'macos',
-              },
+              for (final h in api.discovered)
+                {
+                  'name': h.name,
+                  'port': h.port,
+                  'addrs': h.addrs,
+                  'pubkey': h.hostPubkey,
+                  'platform': h.platform,
+                },
             ]
           : null,
     );
@@ -107,10 +117,12 @@ void main() {
     );
   });
   tearDown(() async {
-    await api.stream.close();
+    // Dispose first: a stream still held by playback may never finish
+    // closing, and the next test must be able to install its mock.
+    StreambeamFfi.dispose();
     messenger.setMockMethodCallHandler(discovery, null);
     messenger.setMockMethodCallHandler(video, null);
-    StreambeamFfi.dispose();
+    unawaited(api.stream.close());
   });
 
   testWidgets(
@@ -145,6 +157,7 @@ void main() {
         port: 47989,
         addrs: ['192.168.0.76'],
         hostPubkey: pubkey,
+        canWake: false,
       );
       api.stream.add(
         DesktopStreamEvent(
@@ -170,6 +183,57 @@ void main() {
       expect(find.text('Saved'), findsOneWidget);
       expect(find.text('Tap to start streaming'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'every paired computer reads as saved, not only the one used last',
+    (tester) async {
+      // Paired with the MacBook earlier, then with Mancave: both still trust
+      // this device, so neither should offer to set up a connection.
+      api.others = [
+        SavedHostInfo(
+          name: 'MacBook Pro',
+          port: 47989,
+          addrs: ['192.168.0.76'],
+          hostPubkey: pubkey,
+          canWake: false,
+        ),
+      ];
+      api.saved = SavedHostInfo(
+        name: 'Mancave',
+        port: 47989,
+        addrs: ['192.168.0.80'],
+        hostPubkey: Uint8List.fromList(List.filled(32, 9)),
+        canWake: false,
+      );
+      api.discovered.add(
+        DiscoveredHost(
+          name: 'Mancave',
+          port: 47989,
+          addrs: ['192.168.0.80'],
+          hostPubkey: Uint8List.fromList(List.filled(32, 9)),
+          platform: 'windows',
+        ),
+      );
+      await tester.pumpWidget(const MaterialApp(home: WatchPage()));
+      for (
+        var i = 0;
+        i < 50 && find.text('Tap to start streaming').evaluate().length < 2;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Tap to start streaming'), findsNWidgets(2));
+      expect(find.text('Set up a connection'), findsNothing);
+
+      // Tapping the older one connects straight away, without the dialog.
+      await tester.tap(find.text('MacBook Pro'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Request connection'), findsNothing);
+      expect(api.connections, 1);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

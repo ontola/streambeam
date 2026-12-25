@@ -24,7 +24,8 @@ pub use obu::{
 };
 pub use reassemble::{FrameReassembler, FrameStats, LossReport};
 pub use saved_host::{
-    SavedHost, clear as clear_saved_host, load as load_saved_host, save as save_saved_host,
+    SavedHost, clear as clear_saved_host, forget as forget_known_host, load as load_saved_host,
+    load_all as load_known_hosts, save as save_saved_host,
 };
 pub use session::{
     ClientSession, connect, connect_as, connect_as_identity, connect_known, fallback_video_caps,

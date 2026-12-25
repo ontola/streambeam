@@ -377,6 +377,11 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   int? _pendingWindow;
   bool _surfaceReady = false;
   SavedHostInfo? _savedHostInfo;
+
+  /// Every host this device has paired with, most recent first. A host in
+  /// here already trusts this device, so its tile connects straight away
+  /// instead of offering to set up a connection.
+  List<SavedHostInfo> _knownHosts = const [];
   List<DiscoveredHost> _lanHosts = [];
   DiscoveredHost? _pendingLanHost;
 
@@ -548,7 +553,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     // Fire the magic packets; discovery keeps polling, so the tile flips to
     // Online by itself once the machine is up (S3 resume is typically a few
     // seconds; a cold machine may not support wake at all — see docs/WOL.md).
-    final sent = wakeSavedHost();
+    final sent = wakeKnownHost(hostPubkey: host.hostPubkey);
     setState(() {
       _status = sent
           ? 'Wake signal sent to ${host.name} — it should appear online in a few seconds.'
@@ -557,9 +562,12 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
   }
 
   void _refreshSavedHost() {
-    setState(() {
-      _savedHostInfo = loadSavedHostInfo();
-    });
+    setState(_reloadSavedHosts);
+  }
+
+  void _reloadSavedHosts() {
+    _savedHostInfo = loadSavedHostInfo();
+    _knownHosts = loadKnownHostsInfo();
   }
 
   bool _pubkeysEqual(List<int> a, List<int> b) {
@@ -589,25 +597,28 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
       groups.putIfAbsent(_identityKey(h.hostPubkey, h.name), () => []).add(h);
     }
 
-    final saved = _savedHostInfo;
-    final savedIsLocal =
-        saved != null &&
-        saved.hostPubkey.length == 32 &&
-        localHostPubkey.length == 32 &&
-        _pubkeysEqual(saved.hostPubkey, localHostPubkey);
-
-    String? savedKey;
-    if (saved != null && !savedIsLocal) {
-      // Match the saved record to a live group by identity first, name second
-      // — a renamed host keeps its key, and a rebuilt host keeps its name.
-      savedKey = _identityKey(saved.hostPubkey, saved.name);
+    // Saved hosts first, most recent first, each matched to a live group by
+    // identity first, name second: a renamed host keeps its key, and a
+    // rebuilt host keeps its name.
+    final savedKeys = <String>{};
+    for (final saved in _knownHosts) {
+      final isLocal =
+          saved.hostPubkey.length == 32 &&
+          localHostPubkey.length == 32 &&
+          _pubkeysEqual(saved.hostPubkey, localHostPubkey);
+      if (isLocal) continue;
+      String? savedKey = _identityKey(saved.hostPubkey, saved.name);
       if (!groups.containsKey(savedKey)) {
-        final byName = groups.entries
-            .where((e) => e.value.any((h) => h.name == saved.name))
+        savedKey = groups.entries
+            .where(
+              (e) =>
+                  !savedKeys.contains(e.key) &&
+                  e.value.any((h) => h.name == saved.name),
+            )
             .map((e) => e.key)
             .firstOrNull;
-        savedKey = byName;
       }
+      if (savedKey != null && !savedKeys.add(savedKey)) continue;
       final group = savedKey == null ? null : groups[savedKey];
       final primary = group?.first;
       entries.add(
@@ -620,6 +631,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
               : (primary?.hostPubkey ?? const []),
           online: primary != null,
           isSaved: true,
+          canWake: saved.canWake,
           needsPairing: _needsPairing.contains(savedKey),
           discovered: primary,
           alternates: group == null ? const [] : group.skip(1).toList(),
@@ -628,7 +640,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     }
 
     for (final entry in groups.entries) {
-      if (entry.key == savedKey) continue;
+      if (savedKeys.contains(entry.key)) continue;
       final group = entry.value;
       final primary = group.first;
       entries.add(
@@ -947,7 +959,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     // Native playback saves the host after authentication. Manual stop changes
     // _sessionId before its Future completes, so that completion cannot refresh
     // the list. Reload the persisted identity whenever we leave the player.
-    _savedHostInfo = loadSavedHostInfo();
+    _reloadSavedHosts();
     unawaited(_setStreamingWifiLock(false));
     _showVideo = false;
     appImmersive.value = false;
@@ -1422,7 +1434,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     appImmersive.value = false;
     if (mounted) {
       setState(() {
-        _savedHostInfo = loadSavedHostInfo();
+        _reloadSavedHosts();
         _desktopTextureId = null;
         _desktopHdr = false;
         _showVideo = false;
@@ -1778,10 +1790,10 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
     await _beginSession(reconnect: false);
   }
 
-  Future<void> _forgetSavedHost() async {
+  Future<void> _forgetSavedHost(_HostListEntry host) async {
     if (_busy) return;
     try {
-      await forgetSavedHost();
+      await forgetKnownHost(hostPubkey: host.hostPubkey);
       _refreshSavedHost();
       if (!mounted) return;
       setState(() {
@@ -1995,8 +2007,7 @@ class _WatchPageState extends State<WatchPage> with WidgetsBindingObserver {
                         : (h) => unawaited(_connectHostEntry(h)),
                     onForgetHost: _busy
                         ? null
-                        : (_) => unawaited(_forgetSavedHost()),
-                    canWakeSaved: savedHostCanWake(),
+                        : (h) => unawaited(_forgetSavedHost(h)),
                     onWakeHost: _busy ? null : (h) => _wakeSavedHost(h),
                   ),
                   // The connecting modal shows _status itself; repeating it
@@ -2297,6 +2308,7 @@ class _HostListEntry {
     required this.online,
     required this.isSaved,
     this.needsPairing = false,
+    this.canWake = false,
     this.discovered,
     this.alternates = const [],
   });
@@ -2308,6 +2320,9 @@ class _HostListEntry {
   final bool online;
   final bool isSaved;
   final bool needsPairing;
+
+  /// Wake-on-LAN facts are cached for this saved host.
+  final bool canWake;
   final DiscoveredHost? discovered;
 
   /// Other endpoints advertising this *same identity* — one machine running
@@ -2364,7 +2379,6 @@ class _DevicesSection extends StatelessWidget {
     this.onHostTap,
     this.onForgetHost,
     this.onWakeHost,
-    this.canWakeSaved = false,
   });
 
   final bool busy;
@@ -2374,9 +2388,8 @@ class _DevicesSection extends StatelessWidget {
   final void Function(_HostListEntry host)? onForgetHost;
 
   /// Wake-on-LAN: shown on the saved host while it's offline, when the app
-  /// has cached wake facts for it (see `savedHostCanWake`).
+  /// has cached wake facts for it (`_HostListEntry.canWake`).
   final void Function(_HostListEntry host)? onWakeHost;
-  final bool canWakeSaved;
 
   @override
   Widget build(BuildContext context) {
@@ -2456,7 +2469,7 @@ class _DevicesSection extends StatelessWidget {
                 // enough to hide the one button that could wake it —
                 // observed live 2026-07-19. Waking an awake machine is a
                 // harmless no-op, so just always offer it.
-                if (h.isSaved && canWakeSaved && onWakeHost != null)
+                if (h.isSaved && h.canWake && onWakeHost != null)
                   IconButton(
                     icon: const Icon(Icons.power_settings_new),
                     color: theme.colorScheme.primary,
