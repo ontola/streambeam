@@ -46,6 +46,21 @@ On macOS, allow **Screen Recording** to share your screen and **Accessibility** 
 
 The published Android preview may lag behind current development. See [releases](https://github.com/ontola/streambeam/releases) for the exact downloadable build, and [PROGRESS](docs/PROGRESS.md) for recent changes.
 
+## Alternatives
+
+StreamBeam is young. Depending on what you need, one of these may suit you better today:
+
+| Product | Good choice when | How StreamBeam differs |
+|---|---|---|
+| [Moonlight](https://moonlight-stream.org) + [Sunshine](https://github.com/LizardByte/Sunshine) | You want mature, open-source PC game streaming with HDR, many codecs and clients on almost every platform. | StreamBeam pairs with one QR code or nearby-device approval instead of a PIN in a web UI, always encrypts on the LAN, and any device can both share and watch. Moonlight is far more mature for gaming. |
+| [Apollo](https://github.com/ClassicOldSong/Apollo) + [Artemis](https://github.com/ClassicOldSong/moonlight-android) | You stream from Windows to Android and want a virtual display that matches the phone's resolution. | Apollo is Windows-only as a host; StreamBeam also shares from macOS and Android. StreamBeam has no virtual display yet. |
+| [Steam Remote Play](https://store.steampowered.com/remoteplay) | Your games are in Steam and you are happy to sign in to a Steam account. | StreamBeam needs no account and is not tied to a game store, but it does not stream over the internet yet. |
+| [Parsec](https://parsec.app) | You need low-latency play or remote work over the internet, with an account. | StreamBeam stays on your local network, without an account or cloud service. |
+| [RustDesk](https://rustdesk.com), [Chrome Remote Desktop](https://remotedesktop.google.com) | You want remote support or office work across the internet. | These focus on remote control rather than smooth video for games and media. StreamBeam targets high frame rates on the LAN. |
+| [scrcpy](https://github.com/Genymobile/scrcpy) | You want to mirror and control an Android phone on a computer over USB or ADB. | StreamBeam needs no developer mode or ADB, and also works the other way round. |
+
+A more technical comparison of the game-streaming stacks is in [docs/COMPETITION.md](docs/COMPETITION.md).
+
 ## Continuous integration
 
 CI builds Android ARM64, Windows x64, macOS Apple Silicon and Intel, an experimental Linux x64 shell, and an unsigned iOS app. The iOS workflow also tests real VideoToolbox decoding and audio-engine startup in a simulator. A separate browser workflow exercises the optional bridge and viewer against the streaming fixture.
