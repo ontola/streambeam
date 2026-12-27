@@ -21,6 +21,9 @@ streambeam-core = { path = "../../crates/core" }
 streambeam-proto = { path = "../../crates/proto" }
 streambeam-net = { path = "../../crates/net" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+# Desktop self-update (docs/UPDATES.md). Linked everywhere so the API is the
+# same on every platform; only Windows and macOS builds ever install.
+streambeam-update = { path = "../../crates/update", features = ["fetch"] }
 
 [target.'cfg(windows)'.dependencies]
 streambeam-host = { path = "../../crates/host" }

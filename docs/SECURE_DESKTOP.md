@@ -195,7 +195,10 @@ just documented (`crates/svc/src/trust.rs`):
   `streambeam-svc enable` once more (elevated)**, or the SYSTEM worker falls
   back to its own identity and devices have to pair again.
 
-A signature check before swapping is still a good next step.
+A signature check before swapping is still a good next step for this manual
+worker staging. Whole-app updates already have one: `streambeam-svc
+apply-update` (see [UPDATES.md](UPDATES.md)) verifies a signed manifest on an
+admin-only copy before it replaces any file, then restarts the service.
 
 ## Relationship to other docs
 
