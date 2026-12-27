@@ -1,8 +1,9 @@
 # Error reporting and feedback
 
 Errors and feedback from the app go to the Sentry project
-[`ontola/streambeam`](https://ontola.sentry.io/projects/streambeam/) (EU
-users' data is stored in Sentry's US region, like Ontola's other products).
+[`ontola-eu/streambeam`](https://ontola-eu.sentry.io/projects/streambeam/),
+in Sentry's EU region (Frankfurt, `de.sentry.io`). Ontola's products
+moved there from the US org `ontola` on 27 December 2026.
 Code: [`app/lib/error_reporting.dart`](../app/lib/error_reporting.dart) and
 [`app/lib/feedback.dart`](../app/lib/feedback.dart).
 
@@ -55,7 +56,7 @@ GitHub during the CMake step. Linux also needs libcurl headers
 
 `./scripts/sentry-smoke.sh` sends one synthetic error and one test feedback
 message (environment `smoke-test`). Both should show up in the project within
-a minute. The Claude cloud container cannot reach `*.ingest.us.sentry.io`, so
+a minute. The Claude cloud container cannot reach `*.ingest.de.sentry.io`, so
 run it from a normal machine.
 
 ## Not done yet

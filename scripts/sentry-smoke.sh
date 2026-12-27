@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Sends one synthetic error and one test feedback message to the StreamBeam
-# Sentry project (ontola/streambeam), in environment "smoke-test", so you can
+# Sentry project (ontola-eu/streambeam, EU region), in environment "smoke-test", so you can
 # check that both arrive. Needs curl and python3. Uses the same DSN as the app
 # (app/lib/error_reporting.dart) unless SENTRY_DSN is set.
 set -euo pipefail
 
-DSN="${SENTRY_DSN:-https://0207b0bb08b9253cba6bb961353eea08@o1378995.ingest.us.sentry.io/4512657950834688}"
+DSN="${SENTRY_DSN:-https://6b6d5cb9dc6587c064efe6bfe70b4d99@o4512674942418944.ingest.de.sentry.io/4512674946809936}"
 read -r KEY HOST PROJECT < <(python3 -c '
 import sys, urllib.parse as u
 d = u.urlparse(sys.argv[1])
@@ -33,4 +33,4 @@ send event '{"event_id":"@ID@","timestamp":"'"$NOW"'","platform":"other",
 send feedback '{"event_id":"@ID@","timestamp":"'"$NOW"'","platform":"other",
 "level":"info","environment":"smoke-test","release":"'"$RELEASE"'",
 "contexts":{"feedback":{"message":"Test feedback from scripts/sentry-smoke.sh"}}}'
-echo "Check https://ontola.sentry.io/issues/?project=$PROJECT&environment=smoke-test"
+echo "Check https://ontola-eu.sentry.io/issues/?project=$PROJECT&environment=smoke-test"
