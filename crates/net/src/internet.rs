@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use iroh::endpoint::{QuicTransportConfig, presets};
+use iroh::endpoint::{IncomingAddr, QuicTransportConfig, presets};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
 };
@@ -146,6 +146,15 @@ impl InternetListener {
 pub struct InternetIncoming(iroh::endpoint::Incoming);
 
 impl InternetIncoming {
+    /// Where the attempt comes from, for logs.
+    pub fn source(&self) -> String {
+        match self.0.remote_addr() {
+            IncomingAddr::Ip(addr) => addr.to_string(),
+            IncomingAddr::Relay { url, .. } => format!("relay {url}"),
+            other => format!("{other:?}"),
+        }
+    }
+
     pub fn refuse(self) {
         self.0.refuse();
     }

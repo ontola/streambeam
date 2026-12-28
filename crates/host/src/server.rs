@@ -1010,13 +1010,14 @@ async fn serve_internet(
                         continue;
                     }
                     let clients = clients.clone();
+                    let source = incoming.source();
                     tokio::spawn(async move {
                         let result = match incoming.connect().await {
                             Ok(conn) => handle_client(conn, clients).await,
                             Err(e) => Err(e.into()),
                         };
                         if let Err(e) = result {
-                            log!("internet connection failed: {e}");
+                            log!("internet connection from {source} failed: {e}");
                         }
                     });
                 }
