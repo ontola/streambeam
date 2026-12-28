@@ -34,7 +34,7 @@ How it differs from the proposal below:
 |---|---|
 | `STREAMBEAM_INTERNET=1` | Turn access on (headless host) |
 | `STREAMBEAM_RELAYS=https://…,https://…` | Use these relays (host) |
-| `STREAMBEAM_RELAY_ONLY=1` | Never go direct, to measure the relay (either side) |
+| `STREAMBEAM_RELAY_ONLY=1` | Never go direct, to measure the relay (either side). A viewer also skips the LAN address |
 
 Not done yet:
 

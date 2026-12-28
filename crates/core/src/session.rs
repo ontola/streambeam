@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use streambeam_net::{
     Connection, Identity, InternetDialer, RecvStream, SendStream, build_pair_proof, client_config,
-    export_pairing_secret, quinn, read_msg, write_msg,
+    export_pairing_secret, quinn, read_msg, relay_only_from_env, write_msg,
 };
 use streambeam_proto::control::{
     AudioCaps, AudioParams, ClientMsg, HostInputMode, HostMsg, VideoCaps,
@@ -244,7 +244,9 @@ async fn connect_first_route(
     token: Option<&[u8; 16]>,
     video_caps: VideoCaps,
 ) -> Result<ClientSession, Box<dyn std::error::Error + Send + Sync>> {
-    if let Some(addr) = addr {
+    // Measuring the relay must also work with both devices on one network.
+    let skip_lan = relay.is_some() && relay_only_from_env();
+    if let Some(addr) = addr.filter(|_| !skip_lan) {
         let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr))?;
         endpoint.set_default_client_config(client_config(identity, host_pubkey)?);
         let lan = Dialer::Lan { endpoint, addr };

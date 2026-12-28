@@ -49,7 +49,8 @@ impl InternetConfig {
     }
 }
 
-fn relay_only_from_env() -> bool {
+/// Whether to use the relay even where a faster route exists.
+pub fn relay_only_from_env() -> bool {
     std::env::var("STREAMBEAM_RELAY_ONLY").is_ok_and(|v| v == "1")
 }
 

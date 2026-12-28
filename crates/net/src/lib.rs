@@ -22,7 +22,7 @@ pub use enroll::{
 };
 pub use error::{NetError, Result};
 pub use identity::Identity;
-pub use internet::{InternetConfig, InternetDialer, InternetListener};
+pub use internet::{InternetConfig, InternetDialer, InternetListener, relay_only_from_env};
 pub use private_file::write_private;
 pub use stream::{read_msg, write_msg};
 pub use transport::{
