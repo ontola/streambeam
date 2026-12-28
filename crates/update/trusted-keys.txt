@@ -1,0 +1,7 @@
+# Ed25519 public keys (base64) whose signatures the desktop updater accepts,
+# one per line. While this list is empty, self-update is switched off.
+# Generate a key pair with:
+#   cargo run -p streambeam-update --features tool --bin streambeam-update-tool -- keygen update-key.txt
+# See docs/UPDATES.md. To rotate: add the new key, ship a release, sign with
+# both for a while, then remove the old one.
+HcCAy8gfUOZKRCMWb3DVbwWSLlvp8xFdaYkI0idmhyc=  # StreamBeam update key, made 2026-12-24

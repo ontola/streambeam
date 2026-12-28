@@ -1058,3 +1058,29 @@ fn log(msg: &str) {
         let _ = writeln!(f, "{msg}");
     }
 }
+
+/// Restart the service if it is running, so it and its worker pick up files
+/// the updater just replaced. Waits (up to 30 s) for the stop to finish,
+/// because `start` on a service that is still stopping fails.
+pub fn restart_if_running() -> Res {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let Ok(service) = manager.open_service(
+        SERVICE_NAME,
+        ServiceAccess::STOP | ServiceAccess::START | ServiceAccess::QUERY_STATUS,
+    ) else {
+        return Ok(()); // not installed
+    };
+    if service.query_status()?.current_state != ServiceState::Running {
+        return Ok(());
+    }
+    service.stop()?;
+    for _ in 0..150 {
+        if service.query_status()?.current_state == ServiceState::Stopped {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    service.start(&[] as &[&OsStr])?;
+    println!("restarted {SERVICE_NAME}");
+    Ok(())
+}

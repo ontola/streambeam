@@ -1,3 +1,5 @@
+pub mod update;
+
 use std::time::Duration;
 
 use streambeam_core::{
