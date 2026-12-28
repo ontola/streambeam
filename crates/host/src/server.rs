@@ -716,6 +716,7 @@ pub async fn run(config: HostConfig) -> Result<(), Box<dyn std::error::Error + S
     let (stop_internet, internet_stopped) = tokio::sync::watch::channel(false);
     let internet = tokio::spawn(serve_internet(
         identity,
+        config.identity_path.with_file_name("internet_relay"),
         config.internet.clone(),
         publisher.clone(),
         clients.clone(),
@@ -952,6 +953,7 @@ struct ClientContext {
 /// for the host's lifetime and follows [`HostControls::set_internet_access`].
 async fn serve_internet(
     identity: Identity,
+    relay_file: std::path::PathBuf,
     config: InternetConfig,
     publisher: Arc<PairingPublisher>,
     clients: ClientContext,
@@ -976,7 +978,9 @@ async fn serve_internet(
             on = wanted.wait_for(|w| *w) => if on.is_err() { return },
         }
         set_status(InternetStatus::Connecting);
-        let listener = match InternetListener::bind(&identity, &config).await {
+        let pinned = std::fs::read_to_string(&relay_file).ok();
+        let mut relay: Option<String> = None;
+        let listener = match InternetListener::bind(&identity, &config, pinned.as_deref()).await {
             Ok(listener) => listener,
             Err(e) => {
                 set_status(InternetStatus::Failed(e.to_string()));
@@ -991,13 +995,23 @@ async fn serve_internet(
         let mut poll = tokio::time::interval(Duration::from_millis(500));
         let stopping = loop {
             tokio::select! {
-                _ = stop.wait_for(|s| *s) => break true,
-                _ = wanted.wait_for(|w| !*w) => break false,
+                _ = async { _ = stop.wait_for(|s| *s).await } => break true,
+                _ = async { _ = wanted.wait_for(|w| !*w).await } => break false,
                 _ = poll.tick() => {
                     if listener.is_online() {
-                        // The nearest relay can change, e.g. after moving a
-                        // laptop; the link has to name the current one.
-                        publisher.set_relay(listener.relay());
+                        // The first relay that works is kept, also after a
+                        // restart: saved devices look for this host there.
+                        if relay.is_none() && let Some(found) = listener.relay() {
+                            listener.pin(&found).await;
+                            if pinned.as_ref() != Some(&found)
+                                && let Err(e) =
+                                    streambeam_net::write_private(&relay_file, found.as_bytes())
+                            {
+                                log!("could not save the relay: {e}");
+                            }
+                            publisher.set_relay(Some(found.clone()));
+                            relay = Some(found);
+                        }
                         set_status(InternetStatus::Online);
                     } else {
                         set_status(InternetStatus::Connecting);
@@ -1024,6 +1038,11 @@ async fn serve_internet(
             }
         };
         publisher.set_relay(None);
+        if !stopping && relay.is_none() {
+            // The saved relay never answered: switching internet access off
+            // and on again picks a new one.
+            let _ = std::fs::remove_file(&relay_file);
+        }
         // Also ends the sessions that came in this way.
         listener.close().await;
         if stopping {

@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use iroh::endpoint::{IncomingAddr, QuicTransportConfig, presets};
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr,
+    Watcher,
 };
 use streambeam_proto::ALPN;
 
@@ -100,18 +101,34 @@ async fn bind(
 #[derive(Debug, Clone)]
 pub struct InternetListener {
     endpoint: Endpoint,
+    relays: RelayMap,
 }
 
 impl InternetListener {
-    pub async fn bind(identity: &Identity, config: &InternetConfig) -> Result<Self> {
-        let relays = if config.relays.is_empty() {
+    /// `pinned` is the relay this host used before; it is ignored when the
+    /// configuration no longer allows it.
+    pub async fn bind(
+        identity: &Identity,
+        config: &InternetConfig,
+        pinned: Option<&str>,
+    ) -> Result<Self> {
+        let mut relays = if config.relays.is_empty() {
             RelayMode::Default
         } else {
             let urls: Result<Vec<_>> = config.relays.iter().map(|r| parse_relay(r)).collect();
             RelayMode::custom(urls?)
         };
+        if let Some(pinned) = pinned.and_then(|url| parse_relay(url).ok())
+            && relays.relay_map().contains(&pinned)
+        {
+            relays = RelayMode::custom([pinned]);
+        }
+        let candidates = relays.relay_map();
         let endpoint = bind(identity, relays, config.relay_only, true).await?;
-        Ok(Self { endpoint })
+        Ok(Self {
+            endpoint,
+            relays: candidates,
+        })
     }
 
     /// Whether a relay is connected, so that others can reach this host.
@@ -130,6 +147,18 @@ impl InternetListener {
             .relay_urls()
             .next()
             .map(|u| u.to_string())
+    }
+
+    /// Stay on one relay from now on. iroh otherwise moves to whichever is
+    /// fastest at the moment, and paired devices only know the relay from
+    /// their link: they could no longer find this host.
+    pub async fn pin(&self, relay: &str) {
+        let Ok(keep) = parse_relay(relay) else { return };
+        for other in self.relays.urls::<Vec<_>>() {
+            if other != keep {
+                self.endpoint.remove_relay(&other).await;
+            }
+        }
     }
 
     /// Next connection attempt, or `None` once closed. The handshake is left

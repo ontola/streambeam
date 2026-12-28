@@ -45,8 +45,11 @@ Not done yet:
 - **One-time access** for helping someone: a paired device can still return
   without a new approval. End-of-session expiry is the next step.
 - The Windows background service (lock screen, UAC) stays LAN-only.
-- A device paired without a relay in its link needs a new link once. A changed
-  relay is not pushed to paired devices either.
+- A device paired without a relay in its link needs a new link once.
+- The host keeps the first relay that worked (`internet_relay` in its data
+  dir), because paired devices look for it there. If that relay disappears for
+  good, switch internet access off and on to pick another; devices then need a
+  new link.
 - Android uses iroh's fallback DNS servers, because we don't hand it the JNI
   context it needs to read the system's.
 

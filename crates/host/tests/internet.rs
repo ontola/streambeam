@@ -50,7 +50,7 @@ async fn start_relay() -> (Server, String) {
     (Server::spawn(config).await.unwrap(), url)
 }
 
-fn start_host(name: &str, relay: &str, relay_only: bool) -> Host {
+fn start_host(name: &str, relays: &[&str], relay_only: bool) -> Host {
     // SAFETY: every test in this binary wants the same values, set before any
     // host runs.
     unsafe {
@@ -76,7 +76,7 @@ fn start_host(name: &str, relay: &str, relay_only: bool) -> Host {
         controls: controls.clone(),
         audio_tone_fallback: false,
         internet: InternetConfig {
-            relays: vec![relay.to_owned()],
+            relays: relays.iter().map(|r| r.to_string()).collect(),
             relay_only,
         },
     };
@@ -153,7 +153,7 @@ async fn expect_video(session: &ClientSession) {
 #[tokio::test(flavor = "multi_thread")]
 async fn pairs_streams_and_reconnects_through_a_relay() {
     let (_relay, url) = start_relay().await;
-    let host = start_host("relayed", &url, true);
+    let host = start_host("relayed", &[&url], true);
     let (info, mut session) = host.pair().await;
     assert_eq!(session.conn.route(), Route::Relayed);
     assert_eq!(host.controls.internet_status(), InternetStatus::Online);
@@ -192,7 +192,7 @@ async fn pairs_streams_and_reconnects_through_a_relay() {
 #[tokio::test(flavor = "multi_thread")]
 async fn strangers_without_the_link_never_reach_the_owner() {
     let (_relay, url) = start_relay().await;
-    let host = start_host("stranger", &url, true);
+    let host = start_host("stranger", &[&url], true);
     host.next_link();
     host.controls.set_internet_access(true);
     let info = host.next_link();
@@ -213,7 +213,7 @@ async fn strangers_without_the_link_never_reach_the_owner() {
 #[tokio::test(flavor = "multi_thread")]
 async fn moves_to_a_direct_path_when_there_is_one() {
     let (_relay, url) = start_relay().await;
-    let host = start_host("direct", &url, false);
+    let host = start_host("direct", &[&url], false);
     let (_, session) = host.pair().await;
     tokio::time::timeout(Duration::from_secs(20), async {
         while session.conn.route() != Route::Direct {
@@ -223,4 +223,29 @@ async fn moves_to_a_direct_path_when_there_is_one() {
     .await
     .expect("upgraded from the relay to a direct path");
     expect_video(&session).await;
+}
+
+/// Saved devices look for the host on the relay from their link, so it must
+/// not wander to another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn keeps_using_the_same_relay() {
+    let (_relay_a, a) = start_relay().await;
+    let (_relay_b, b) = start_relay().await;
+    let host = start_host("pinned", &[&a, &b], true);
+    host.next_link();
+    let saved = host.dir.join("internet_relay");
+    for expected in [&a, &b] {
+        std::fs::write(&saved, expected).unwrap();
+        host.controls.set_internet_access(true);
+        let relay = host.next_link().relay.expect("a relay in the link");
+        assert_eq!(relay.trim_end_matches('/'), expected);
+        host.controls.set_internet_access(false);
+        assert_eq!(host.next_link().relay, None);
+    }
+
+    // Without a saved relay it picks one, and remembers it.
+    std::fs::remove_file(&saved).unwrap();
+    host.controls.set_internet_access(true);
+    let relay = host.next_link().relay;
+    assert_eq!(relay, std::fs::read_to_string(&saved).ok());
 }
