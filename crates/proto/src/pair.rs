@@ -28,11 +28,20 @@ pub struct PairInfo {
     pub addrs: Vec<SocketAddr>,
     pub token: [u8; 16],
     pub expires_unix: u64,
+    /// Relay the host can be reached through from outside its own network;
+    /// `None` when internet access is off. Not part of the postcard struct:
+    /// it is appended after it, where apps from before 2026-12-22 ignore it
+    /// and simply use `addrs`.
+    #[serde(skip)]
+    pub relay: Option<String>,
 }
 
 impl PairInfo {
     pub fn encode_payload(&self) -> Result<String, ProtoError> {
-        let bytes = postcard::to_allocvec(self)?;
+        let mut bytes = postcard::to_allocvec(self)?;
+        if let Some(relay) = &self.relay {
+            bytes.extend(postcard::to_allocvec(relay)?);
+        }
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         Ok(format!("{PAIR_PREFIX}{b64}"))
     }
@@ -74,7 +83,7 @@ impl PairInfo {
                     "Invalid pairing code. Copy sbm1: exactly from streambeam-host on your PC.",
                 )
             })?;
-        postcard::from_bytes(&bytes).map_err(|e| {
+        Self::decode_bytes(&bytes).map_err(|e| {
             if matches!(e, postcard::Error::DeserializeUnexpectedEnd) {
                 ProtoError::BadPairPayload(
                     "Pairing code incomplete — only part was copied. Scan the QR or copy the full sbm1: line from your PC.",
@@ -83,6 +92,16 @@ impl PairInfo {
                 ProtoError::Postcard(e)
             }
         })
+    }
+
+    fn decode_bytes(bytes: &[u8]) -> Result<Self, postcard::Error> {
+        let (mut info, rest) = postcard::take_from_bytes::<Self>(bytes)?;
+        if !rest.is_empty() {
+            // Anything after the relay is from a newer app; leave it alone.
+            let (relay, _) = postcard::take_from_bytes::<String>(rest)?;
+            info.relay = Some(relay).filter(|r| !r.is_empty());
+        }
+        Ok(info)
     }
 }
 
@@ -122,6 +141,7 @@ mod tests {
             addrs: vec!["192.168.0.10:47989".parse().unwrap()],
             token: [2u8; 16],
             expires_unix: 1_700_000_000,
+            relay: None,
         };
         let payload = info.encode_payload().unwrap();
         let wrapped = format!("  {}  ", payload);
@@ -139,6 +159,7 @@ mod tests {
             addrs: vec!["127.0.0.1:47989".parse().unwrap()],
             token: [2u8; 16],
             expires_unix: 1_700_000_000,
+            relay: None,
         };
         let payload = info.encode_payload().unwrap();
         let truncated = &payload[..payload.len() / 2];
@@ -158,6 +179,7 @@ mod tests {
             addrs: vec!["127.0.0.1:47989".parse().unwrap()],
             token: [2u8; 16],
             expires_unix: 1_700_000_000,
+            relay: None,
         };
         let payload = info.encode_payload().unwrap();
         assert!(payload.starts_with(PAIR_PREFIX));
@@ -174,6 +196,7 @@ mod tests {
             addrs: vec!["192.168.0.10:47989".parse().unwrap()],
             token: [2u8; 16],
             expires_unix: 1_700_000_000,
+            relay: None,
         };
         let url = info.encode_url().unwrap();
         assert!(url.starts_with("https://streambeam.eu/session/#sbm1:"));
@@ -183,6 +206,46 @@ mod tests {
             PairInfo::decode_payload(&format!(" {url}\n")).unwrap(),
             info
         );
+    }
+
+    #[test]
+    fn relay_is_carried_and_older_apps_still_read_the_link() {
+        /// The struct as every app before the relay existed decodes it.
+        #[derive(Deserialize)]
+        struct OldPairInfo {
+            _version: u8,
+            _host_name: String,
+            _host_pubkey: [u8; 32],
+            addrs: Vec<SocketAddr>,
+            _token: [u8; 16],
+            expires_unix: u64,
+        }
+        let mut info = PairInfo {
+            version: 6,
+            host_name: "host".into(),
+            host_pubkey: [1u8; 32],
+            addrs: vec!["192.168.0.10:47989".parse().unwrap()],
+            token: [2u8; 16],
+            expires_unix: 1_700_000_000,
+            relay: Some("https://relay.example/".into()),
+        };
+        let payload = info.encode_payload().unwrap();
+        assert_eq!(PairInfo::decode_payload(&payload).unwrap(), info);
+
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload.strip_prefix(PAIR_PREFIX).unwrap())
+            .unwrap();
+        let old: OldPairInfo = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(old.addrs, info.addrs);
+        assert_eq!(old.expires_unix, info.expires_unix);
+
+        // Cut inside the relay: say so instead of silently losing it.
+        let err = PairInfo::decode_payload(&payload[..payload.len() - 6]).unwrap_err();
+        assert!(err.to_string().contains("incomplete"), "{err}");
+
+        info.relay = None;
+        let lan = info.encode_payload().unwrap();
+        assert_eq!(PairInfo::decode_payload(&lan).unwrap(), info);
     }
 
     #[test]

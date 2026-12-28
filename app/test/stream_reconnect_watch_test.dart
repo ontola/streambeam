@@ -41,6 +41,7 @@ class _PlaybackApi extends StreambeamFfiApi {
     bytesReceived: frames * BigInt.from(1000),
     framesRendered: frames,
     networkRttUs: BigInt.from(6000),
+    route: '',
   );
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

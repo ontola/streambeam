@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use streambeam_core::{
-    ClientSession, FrameReassembler, LossReport, SavedHost, connect_as_identity, connect_known,
+    ClientSession, FrameReassembler, LossReport, SavedHost, connect_as_identity, connect_known_via,
     fallback_video_caps, load_saved_host, save_saved_host,
 };
 use streambeam_net::write_msg;
@@ -321,7 +321,7 @@ async fn run(opt: &Opt, verify: bool) -> Result<(), Box<dyn std::error::Error + 
             // no render, no WiFi when run on the host machine itself), so
             // its fps/kbps IS what the host+network can actually deliver.
             eprintln!(
-                "stats: {} ok / {} complete / {} abandoned, {} shards received, dropped {} datagrams | window: {:.1} fps, {:.0} kbps",
+                "stats: {} ok / {} complete / {} abandoned, {} shards received, dropped {} datagrams | window: {:.1} fps, {:.0} kbps | {:?}, rtt {:.1} ms",
                 hash_ok,
                 s.frames_complete,
                 s.frames_abandoned,
@@ -329,6 +329,8 @@ async fn run(opt: &Opt, verify: bool) -> Result<(), Box<dyn std::error::Error + 
                 loss.datagrams_dropped,
                 (s.frames_complete - window_frames) as f64 / secs,
                 ((s.bytes_received - window_bytes) as f64 * 8.0 / 1000.0) / secs,
+                session.conn.route(),
+                session.conn.stats().rtt.as_secs_f64() * 1000.0,
             );
             window_frames = s.frames_complete;
             window_bytes = s.bytes_received;
@@ -363,8 +365,8 @@ async fn run(opt: &Opt, verify: bool) -> Result<(), Box<dyn std::error::Error + 
     }
 
     let _ = write_msg(&mut session.send, &ClientMsg::Bye).await;
-    session.conn.close(0u32.into(), b"bye");
-    session._endpoint.wait_idle().await;
+    session.conn.close(0, b"bye");
+    session.wait_closed().await;
     Ok(())
 }
 
@@ -403,9 +405,10 @@ async fn open_session(
             .ok_or("no saved host — pair once without --reconnect")?;
         let addr = host.primary_addr().ok_or("saved host has no address")?;
         println!("reconnecting to {} ({addr})…", host.host_name);
-        return connect_known(
+        return connect_known_via(
             host.host_pubkey,
             addr,
+            host.relay.as_deref(),
             "devclient",
             &client_identity_path(&dir),
             requested_video_caps(opt),

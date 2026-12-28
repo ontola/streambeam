@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 streambeam-proto = { workspace = true }
 quinn = { workspace = true }
+iroh = { workspace = true }
+bytes = { workspace = true }
 rustls = { workspace = true }
 rcgen = { workspace = true }
 rustls-pki-types = { workspace = true }

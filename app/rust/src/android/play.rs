@@ -15,7 +15,7 @@ use streambeam_core::{
     ClientSession, FrameReassembler, LossReport, SavedHost, access_unit_is_keyframe,
     access_unit_to_avcc_sample, access_unit_without_sei, av1_access_unit_is_keyframe,
     av1_access_unit_without_redundant_headers, av1_extract_sequence_header,
-    av1c_from_sequence_header, avcc_from_sps_pps, connect_as_identity, connect_known,
+    av1c_from_sequence_header, avcc_from_sps_pps, connect_as_identity, connect_known_via,
     extract_avc_decoder_config, idr_sample_avcc, nal_with_start_code, request_idr,
     request_invalidate_ref_frames, save_saved_host,
 };
@@ -306,9 +306,17 @@ pub async fn run_discovered(
         .map_err(|e| format!("invalid host address: {e}"))?;
 
     log::info!("streambeam connecting to LAN host {host_name} at {addr}");
-    let session = connect_known(
+    // Facts learned in an earlier session or from the pairing link: keep them
+    // when re-saving the same host (the new `WakeInfo` arrives only later).
+    let cached = streambeam_core::load_saved_host(&crate::store::saved_host_path())
+        .ok()
+        .flatten()
+        .filter(|h| h.host_pubkey == pubkey);
+    let relay = cached.as_ref().and_then(|h| h.relay.clone());
+    let session = connect_known_via(
         pubkey,
         addr,
+        relay.as_deref(),
         &crate::store::client_name(),
         &client_identity_path(),
         video_caps(max_width, max_height, max_fps),
@@ -319,19 +327,13 @@ pub async fn run_discovered(
         e.to_string()
     })?;
 
-    // Carry cached Wake-on-LAN facts over when re-saving the same host —
-    // they were learned from a previous session's `WakeInfo` and this
-    // rewrite happens before the new session's copy arrives.
-    let cached = streambeam_core::load_saved_host(&crate::store::saved_host_path())
-        .ok()
-        .flatten()
-        .filter(|h| h.host_pubkey == pubkey);
     let host = SavedHost {
         host_name,
         host_pubkey: pubkey,
         addrs: vec![addr],
         mac: cached.as_ref().and_then(|h| h.mac),
         wol_broadcast: cached.as_ref().and_then(|h| h.wol_broadcast),
+        relay,
     };
     let _ = save_saved_host(&crate::store::saved_host_path(), &host);
 
@@ -348,9 +350,10 @@ pub async fn run_known(
     max_fps: u8,
 ) -> Result<StreamStats, String> {
     log::info!("streambeam reconnecting to saved host at {addr}");
-    let session = connect_known(
+    let session = connect_known_via(
         host.host_pubkey,
         addr,
+        host.relay.as_deref(),
         &crate::store::client_name(),
         &client_identity_path(),
         video_caps(max_width, max_height, max_fps),
@@ -579,7 +582,7 @@ fn play_session_blocking(
         } else {
             last_datagram = std::time::Instant::now();
         }
-        crate::playback::note_network_rtt(session.conn.stats().path.rtt);
+        crate::playback::note_network(&session.conn);
         // A single access unit is FEC-sharded into many ~1200-byte datagrams
         // (see MAX_SHARD_PAYLOAD) — a 15 KB P-frame is a dozen-plus shards
         // that legitimately arrive back-to-back within one ready
@@ -909,7 +912,11 @@ impl FunnelDiag {
     /// udp high / frame low → arriving but not parsing (MTU/coalescing);
     /// frame high / app low → dropped in quinn's receive buffer; all low →
     /// genuinely not arriving over the air.
-    fn maybe_log(&mut self, stats: &streambeam_core::FrameStats, conn: &quinn::Connection) {
+    fn maybe_log(
+        &mut self,
+        stats: &streambeam_core::FrameStats,
+        conn: &streambeam_net::Connection,
+    ) {
         let secs = self.window_start.elapsed().as_secs_f64();
         if secs < 1.0 {
             return;
@@ -921,10 +928,10 @@ impl FunnelDiag {
             "streambeam funnel: wire {} dgrams {:.0} kbps | quic +{} udp pkts +{} dgram frames, rtt {} ms, +{} lost | asm {complete} complete {abandoned} abandoned | feed {} fed ({} ms avg) {} skipped-behind | render {} ({:.1} fps) | max batch {}",
             self.datagrams,
             (self.bytes as f64 * 8.0 / 1000.0) / secs,
-            qs.udp_rx.datagrams.saturating_sub(self.last_udp_rx),
-            qs.frame_rx.datagram.saturating_sub(self.last_frame_rx),
-            qs.path.rtt.as_millis(),
-            qs.path.lost_packets.saturating_sub(self.last_lost),
+            qs.udp_rx_datagrams.saturating_sub(self.last_udp_rx),
+            qs.datagram_frames_rx.saturating_sub(self.last_frame_rx),
+            qs.rtt.as_millis(),
+            qs.lost_packets.saturating_sub(self.last_lost),
             self.fed,
             if self.fed > 0 {
                 self.feed_us / u64::from(self.fed) / 1000
@@ -936,9 +943,9 @@ impl FunnelDiag {
             f64::from(self.rendered) / secs,
             self.max_batch,
         );
-        self.last_udp_rx = qs.udp_rx.datagrams;
-        self.last_frame_rx = qs.frame_rx.datagram;
-        self.last_lost = qs.path.lost_packets;
+        self.last_udp_rx = qs.udp_rx_datagrams;
+        self.last_frame_rx = qs.datagram_frames_rx;
+        self.last_lost = qs.lost_packets;
         self.last_complete = stats.frames_complete;
         self.last_abandoned = stats.frames_abandoned;
         self.datagrams = 0;

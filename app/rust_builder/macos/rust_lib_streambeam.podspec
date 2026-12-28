@@ -24,6 +24,10 @@ A new Flutter FFI plugin project.
   s.platform = :osx, '10.11'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.swift_version = '5.0'
+  # Used by iroh (internet connections) inside the static Rust library, which
+  # cannot carry its own link instructions.
+  s.frameworks = 'Foundation', 'CoreFoundation', 'SystemConfiguration', 'Network'
+  s.libraries = 'resolv'
 
   s.script_phase = {
     :name => 'Build Rust library',

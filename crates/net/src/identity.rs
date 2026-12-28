@@ -42,6 +42,19 @@ impl Identity {
             .expect("Ed25519 public key is 32 bytes")
     }
 
+    /// The raw 32-byte Ed25519 seed, for the internet transport: iroh takes
+    /// the key itself where the LAN one takes a PKCS#8 document.
+    pub(crate) fn secret_seed(&self) -> Result<[u8; 32]> {
+        // RFC 8410 wraps the seed as OCTET STRING { OCTET STRING (32 bytes) }.
+        const SEED_TAG: [u8; 4] = [0x04, 0x22, 0x04, 0x20];
+        let der = self.key_pair.serialize_der();
+        der.windows(SEED_TAG.len())
+            .position(|w| w == SEED_TAG)
+            .and_then(|at| der.get(at + SEED_TAG.len()..at + SEED_TAG.len() + 32))
+            .and_then(|seed| seed.try_into().ok())
+            .ok_or_else(|| NetError::Other("identity key has an unexpected format".into()))
+    }
+
     pub fn cert_der(&self) -> CertificateDer<'static> {
         CertificateDer::from(self.cert.der().to_vec())
     }
@@ -62,6 +75,13 @@ impl std::fmt::Debug for Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internet_identity_is_the_same_key() {
+        let id = Identity::generate().unwrap();
+        let secret = iroh::SecretKey::from_bytes(&id.secret_seed().unwrap());
+        assert_eq!(secret.public().as_bytes(), &id.public_key());
+    }
 
     #[test]
     fn load_or_generate_roundtrip() {

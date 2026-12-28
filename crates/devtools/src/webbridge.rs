@@ -308,9 +308,7 @@ async fn relay(
         Ok::<(), Error>(())
     })
     .await;
-    session
-        .conn
-        .close(quinn::VarInt::from_u32(0), b"Browser viewer closed");
+    session.conn.close(0, b"Browser viewer closed");
     result
 }
 

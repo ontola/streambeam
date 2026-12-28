@@ -62,6 +62,7 @@ fn start_host(name: &str, interactive: bool) -> Host {
         pairing_request_tx: interactive.then_some(approval_tx),
         controls: controls.clone(),
         audio_tone_fallback: false,
+        internet: Default::default(),
     };
     let thread = std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();

@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use streambeam_net::{Connection, RecvStream, Route};
 use streambeam_proto::control::DisplayInfo;
 use streambeam_proto::control::HostMsg;
 
@@ -32,7 +33,9 @@ static REMOTE_STOP_REQUESTED: AtomicU32 = AtomicU32::new(0);
 /// Pending `RequestPower` from the UI: 0 = none, 1 = sleep, 2 = hibernate.
 /// Polled by the platform stream loops, which own the control send stream.
 static POWER_REQUEST: AtomicU32 = AtomicU32::new(0);
-static ACTIVE_CONNECTION: Mutex<Option<quinn::Connection>> = Mutex::new(None);
+/// 0 = unknown, then LAN, direct, relayed (see [`route`]).
+static ROUTE: AtomicU32 = AtomicU32::new(0);
+static ACTIVE_CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
 
 /// Keeps the currently visible playback connection addressable from the UI's
 /// synchronous Stop action. Dropping an older session must not clear a newer
@@ -42,12 +45,12 @@ pub struct ActiveConnectionGuard {
 }
 
 impl ActiveConnectionGuard {
-    pub fn new(conn: &quinn::Connection) -> Self {
+    pub fn new(conn: &Connection) -> Self {
         let mut active = ACTIVE_CONNECTION.lock().unwrap();
         if let Some(previous) = active.replace(conn.clone())
             && previous.stable_id() != conn.stable_id()
         {
-            previous.close(0u32.into(), b"playback replaced");
+            previous.close(0, b"playback replaced");
         }
         Self {
             stable_id: conn.stable_id(),
@@ -69,7 +72,7 @@ impl Drop for ActiveConnectionGuard {
 
 pub fn stop_active_connection() {
     if let Some(conn) = ACTIVE_CONNECTION.lock().unwrap().take() {
-        conn.close(0u32.into(), b"viewer stopped");
+        conn.close(0, b"viewer stopped");
     }
 }
 
@@ -77,6 +80,7 @@ pub fn reset() {
     FRAMES_RENDERED.store(0, Ordering::Relaxed);
     BYTES_RECEIVED.store(0, Ordering::Relaxed);
     NETWORK_RTT_US.store(0, Ordering::Relaxed);
+    ROUTE.store(0, Ordering::Relaxed);
     REMOTE_STOP_REQUESTED.store(0, Ordering::Relaxed);
 }
 
@@ -181,7 +185,7 @@ pub fn take_power_request() -> Option<bool> {
     }
 }
 
-pub async fn receive_control(mut recv: quinn::RecvStream, conn: quinn::Connection) {
+pub async fn receive_control(mut recv: RecvStream, conn: Connection) {
     let mut buf = Vec::new();
     while let Ok(message) = streambeam_net::read_msg::<HostMsg>(&mut recv, &mut buf).await {
         match message {
@@ -208,7 +212,7 @@ pub async fn receive_control(mut recv: quinn::RecvStream, conn: quinn::Connectio
                 // Rust playback future/stream, and Flutter tears down the
                 // frozen last frame in the same turn.
                 REMOTE_STOP_REQUESTED.store(1, Ordering::Relaxed);
-                conn.close(0u32.into(), b"host stopped stream");
+                conn.close(0, b"host stopped stream");
                 break;
             }
             _ => {}
@@ -255,11 +259,28 @@ pub fn note_bytes_received(n: u64) {
     BYTES_RECEIVED.fetch_add(n, Ordering::Relaxed);
 }
 
-pub fn note_network_rtt(rtt: std::time::Duration) {
+/// Sample round-trip time and route for the diagnostics panel.
+pub fn note_network(conn: &Connection) {
+    let route = match conn.route() {
+        Route::Lan => 1,
+        Route::Direct => 2,
+        Route::Relayed => 3,
+    };
+    ROUTE.store(route, Ordering::Relaxed);
+    let rtt = conn.stats().rtt;
     NETWORK_RTT_US.store(
         rtt.as_micros().min(u128::from(u64::MAX)) as u64,
         Ordering::Relaxed,
     );
+}
+
+pub fn route() -> &'static str {
+    match ROUTE.load(Ordering::Relaxed) {
+        1 => "lan",
+        2 => "direct",
+        3 => "relayed",
+        _ => "",
+    }
 }
 
 pub fn frames_rendered() -> u64 {

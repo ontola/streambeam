@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
-use streambeam_host::{HostControls, PairApproval, build_host_config, default_host_name, server};
+use streambeam_host::{
+    HostControls, InternetStatus, PairApproval, build_host_config, default_host_name, server,
+};
 use streambeam_proto::pair::PairInfo;
 
 static SERVICE: OnceLock<Mutex<Option<HostService>>> = OnceLock::new();
@@ -37,6 +39,7 @@ struct PendingApproval {
     client_addr: String,
     proof_verified: bool,
     fingerprint: String,
+    via_internet: bool,
     respond: tokio::sync::oneshot::Sender<bool>,
 }
 
@@ -46,6 +49,7 @@ pub struct HostClientInfo {
     pub addr: String,
     pub pubkey: Vec<u8>,
     pub can_control: bool,
+    pub via_internet: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +63,7 @@ pub struct HostPairRequest {
     pub proof_verified: bool,
     /// Short form of the device key, e.g. `ab12-cd34-ef56`.
     pub fingerprint: String,
+    pub via_internet: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +79,8 @@ pub struct HostSnapshot {
     pub error: Option<String>,
     pub discoverable: bool,
     pub accepts_connections: bool,
+    pub internet_access: bool,
+    pub internet_status: String,
     pub clients: Vec<HostClientInfo>,
     pub viewers: Vec<HostClientInfo>,
     pub pending_approval: Option<HostPairRequest>,
@@ -114,6 +121,7 @@ pub fn start(
     let (payload_tx, payload_rx) = std::sync::mpsc::channel();
     let (approval_tx, approval_rx) = std::sync::mpsc::channel::<PairApproval>();
     let controls = Arc::new(HostControls::new());
+    controls.set_internet_access(crate::store::internet_access_enabled());
     let ui = Arc::new(Mutex::new(HostUiState {
         host_name: host_name.clone(),
         listen,
@@ -203,6 +211,7 @@ pub fn start(
                         client_addr: req.client_addr.to_string(),
                         proof_verified: req.proof_verified,
                         fingerprint: req.fingerprint,
+                        via_internet: streambeam_net::is_internet_addr(&req.client_addr),
                         respond: req.respond,
                     });
                 }
@@ -271,6 +280,8 @@ pub fn snapshot() -> HostSnapshot {
             error: None,
             discoverable: false,
             accepts_connections: false,
+            internet_access: false,
+            internet_status: "off".into(),
             clients: Vec::new(),
             viewers: Vec::new(),
             pending_approval: None,
@@ -285,6 +296,7 @@ pub fn snapshot() -> HostSnapshot {
         .into_iter()
         .map(|c| HostClientInfo {
             can_control: c.can_control(),
+            via_internet: streambeam_net::is_internet_addr(&c.addr),
             name: c.name,
             addr: c.addr.to_string(),
             pubkey: c.pubkey.to_vec(),
@@ -296,6 +308,7 @@ pub fn snapshot() -> HostSnapshot {
         .into_iter()
         .map(|c| HostClientInfo {
             can_control: c.can_control(),
+            via_internet: streambeam_net::is_internet_addr(&c.addr),
             name: c.name,
             addr: c.addr.to_string(),
             pubkey: c.pubkey.to_vec(),
@@ -319,6 +332,14 @@ pub fn snapshot() -> HostSnapshot {
         error: ui.and_then(|u| u.fatal.clone()),
         discoverable: svc.controls.is_discoverable(),
         accepts_connections: svc.controls.accepts_connections(),
+        internet_access: svc.controls.internet_access(),
+        internet_status: match svc.controls.internet_status() {
+            InternetStatus::Off => "off",
+            InternetStatus::Connecting => "connecting",
+            InternetStatus::Online => "online",
+            InternetStatus::Failed(_) => "failed",
+        }
+        .into(),
         clients,
         viewers,
         pending_approval: ui
@@ -330,6 +351,7 @@ pub fn snapshot() -> HostSnapshot {
                 client_addr: p.client_addr.clone(),
                 proof_verified: p.proof_verified,
                 fingerprint: p.fingerprint.clone(),
+                via_internet: p.via_internet,
             }),
     }
 }
@@ -340,6 +362,13 @@ pub fn set_discoverable(on: bool) -> Result<(), String> {
 
 pub fn set_accepts_connections(on: bool) -> Result<(), String> {
     with_controls(|c| c.set_accepts_connections(on))
+}
+
+pub fn set_internet_access(on: bool) -> Result<(), String> {
+    crate::store::set_internet_access_enabled(on)?;
+    // Not running yet is fine: `start` picks the choice up.
+    let _ = with_controls(|c| c.set_internet_access(on));
+    Ok(())
 }
 
 pub fn disconnect_client(addr: &str) -> Result<bool, String> {

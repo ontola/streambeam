@@ -14,7 +14,6 @@ anyhow = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-quinn = { workspace = true }
 clap = { workspace = true }
 opus = { version = "0.3", optional = true }
 qrcode = "0.14"
@@ -89,6 +88,8 @@ core-graphics2 = { version = "0.5.2", default-features = false, features = ["dis
 
 [dev-dependencies]
 streambeam-core = { workspace = true }
+# A real relay on localhost for the internet tests.
+iroh-relay = { workspace = true, features = ["server", "tls-ring"] }
 
 [[bin]]
 name = "streambeam-host"

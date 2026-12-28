@@ -35,5 +35,6 @@ pub fn build_host_config(
         pairing_request_tx,
         controls,
         audio_tone_fallback: false,
+        internet: streambeam_net::InternetConfig::from_env(),
     }
 }

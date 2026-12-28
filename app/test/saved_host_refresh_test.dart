@@ -54,6 +54,7 @@ class _PairingApi extends IdleApi {
     bytesReceived: BigInt.zero,
     framesRendered: BigInt.zero,
     networkRttUs: BigInt.zero,
+    route: '',
   );
   @override
   Stream<DesktopStreamEvent> crateApiPlayStreamDesktopKnown({
@@ -145,6 +146,7 @@ void main() {
         port: 47989,
         addrs: ['192.168.0.76'],
         hostPubkey: pubkey,
+        hasRelay: false,
       );
       api.stream.add(
         DesktopStreamEvent(

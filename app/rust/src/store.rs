@@ -96,6 +96,21 @@ pub fn set_clipboard_sync_enabled(on: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+const INTERNET_ACCESS_FILE: &str = "internet_access";
+
+/// Whether devices outside this network may connect with the pairing link.
+/// Off by default: being reachable from anywhere is the owner's choice.
+pub fn internet_access_enabled() -> bool {
+    std::fs::read_to_string(data_dir().join(INTERNET_ACCESS_FILE)).is_ok_and(|s| s.trim() == "1")
+}
+
+pub fn set_internet_access_enabled(on: bool) -> Result<(), String> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(INTERNET_ACCESS_FILE), if on { "1" } else { "0" })
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

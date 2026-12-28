@@ -92,6 +92,8 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
     lanAddrs: const [],
     discoverable: false,
     acceptsConnections: false,
+    internetAccess: false,
+    internetStatus: 'off',
     clients: [],
     viewers: [],
   );
@@ -654,6 +656,8 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
           lanAddrs: _snap.lanAddrs,
           discoverable: _snap.discoverable,
           acceptsConnections: _snap.acceptsConnections,
+          internetAccess: _snap.internetAccess,
+          internetStatus: _snap.internetStatus,
           pairingLink: _snap.pairingLink,
           clients: _snap.clients,
           viewers: _snap.viewers
@@ -667,6 +671,23 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
       _setStatus(e.toString(), error: true);
     }
   }
+
+  Widget _internetAccessTile({Widget? icon}) => SwitchListTile(
+    secondary: icon,
+    title: const Text('Connect over the internet'),
+    subtitle: Text(internetAccessText(_snap.internetStatus)),
+    value: _snap.internetAccess,
+    onChanged: _snap.running
+        ? (on) {
+            try {
+              hostSetInternetAccess(on_: on);
+              _refresh();
+            } catch (e) {
+              _setStatus(e.toString(), error: true);
+            }
+          }
+        : null,
+  );
 
   Widget _buildThisDevice(BuildContext context) {
     final theme = Theme.of(context);
@@ -745,7 +766,7 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
                           ),
                           title: Text('${viewer.name} is watching'),
                           subtitle: Text(
-                            'Watching this device · ${viewer.addr}',
+                            'Watching this device · ${_clientOrigin(viewer)}',
                           ),
                           trailing: TextButton(
                             onPressed: () => _stopViewer(viewer),
@@ -870,6 +891,8 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
                       }
                     : null,
               ),
+              const Divider(height: 1),
+              _internetAccessTile(icon: const Icon(Icons.public)),
               const Divider(height: 1),
               SwitchListTile(
                 secondary: const Icon(Icons.content_paste),
@@ -1022,7 +1045,9 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
         (c) => DeviceTile(
           icon: Icons.smartphone,
           title: c.name,
-          subtitle: c.canControl ? c.addr : '${c.addr} · view only',
+          subtitle: c.canControl
+              ? _clientOrigin(c)
+              : '${_clientOrigin(c)} · view only',
           active: true,
           trailing: Wrap(
             spacing: 4,
@@ -1188,6 +1213,8 @@ class _BeamPageState extends State<BeamPage> with WidgetsBindingObserver {
                                     }
                                   : null,
                             ),
+                            const Divider(height: 1),
+                            _internetAccessTile(),
                             const Divider(height: 1),
                             SwitchListTile(
                               title: const Text('Accept new connections'),
@@ -1396,18 +1423,38 @@ Future<String> streambeamDataDir() async {
   return dir.path;
 }
 
+/// Where a connected device is, for people: its address on this network means
+/// something, the internal id of an internet peer does not.
+String _clientOrigin(HostClientInfo client) =>
+    client.viaInternet ? 'via the internet' : client.addr;
+
+/// Subtitle of the internet switch.
+@visibleForTesting
+String internetAccessText(String status) => switch (status) {
+  'online' => 'On. Copy the link above to connect from anywhere',
+  'connecting' => 'Connecting… the link only works on this network for now',
+  'failed' => 'Could not start. Check this device’s internet connection',
+  _ => 'Let devices outside this network connect with the pairing link',
+};
+
 /// Body of the pairing prompt. The device name is self-reported, so the
 /// prompt also says whether the device scanned this host's QR code and shows
 /// a short key fingerprint to tell look-alike names apart.
 @visibleForTesting
 String pairingPromptText(HostPairRequest req) {
-  final origin = req.proofVerified
+  final where = req.viaInternet
+      ? 'connecting over the internet'
+      : 'at ${req.clientAddr}';
+  final origin = req.proofVerified && req.viaInternet
+      ? 'It used the pairing link from this device. Only pair if you know who '
+            'you gave that link to.'
+      : req.proofVerified
       ? 'It scanned the QR code shown on this device.'
       : 'Warning: it did NOT scan your QR code. It found this device on the '
             'network, and anyone on the same network can send this request '
             'under any name. Only pair if you just tried to connect from that '
             'device yourself.';
-  return '"${req.clientName}" at ${req.clientAddr} wants to pair.\n'
+  return '"${req.clientName}" $where wants to pair.\n'
       'Device key: ${req.fingerprint}\n\n'
       '$origin\n\n'
       'Once paired, this device can see and control this screen without '

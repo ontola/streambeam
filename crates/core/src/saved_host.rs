@@ -17,6 +17,9 @@ pub struct SavedHost {
     pub mac: Option<[u8; 6]>,
     #[serde(default)]
     pub wol_broadcast: Option<SocketAddr>,
+    /// Relay from the pairing link, for reaching the host from elsewhere.
+    #[serde(default)]
+    pub relay: Option<String>,
 }
 
 impl SavedHost {
@@ -28,6 +31,7 @@ impl SavedHost {
             addrs: info.addrs,
             mac: None,
             wol_broadcast: None,
+            relay: info.relay,
         })
     }
 
