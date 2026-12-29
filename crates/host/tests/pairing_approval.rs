@@ -45,7 +45,12 @@ fn temp_dir(name: &str) -> PathBuf {
 
 fn start_host(name: &str, interactive: bool) -> Host {
     // SAFETY: tests in this binary all want mDNS off; set before any host runs.
-    unsafe { std::env::set_var("STREAMBEAM_NO_MDNS", "1") };
+    // SAFETY (cont.): STREAMBEAM_MOCK keeps macOS/Windows hosts on the
+    // bundled clip instead of real screen capture, which a test can't grant.
+    unsafe {
+        std::env::set_var("STREAMBEAM_NO_MDNS", "1");
+        std::env::set_var("STREAMBEAM_MOCK", "1");
+    }
     let dir = temp_dir(name);
     let (link_tx, links) = channel();
     let (approval_tx, approvals) = channel();
