@@ -14,7 +14,7 @@ Read these before changing anything substantial:
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — wire format. Must stay in lockstep with `crates/proto`.
 - [docs/WAN.md](docs/WAN.md) — internet/NAT roadmap (iroh candidate). Not v1 scope.
 - [docs/WOL.md](docs/WOL.md) — wake/sleep/hibernate host from phone (Wake-on-LAN + power RPC). Plan, not yet implemented.
-- [docs/ATOMIC.md](docs/ATOMIC.md) — sign in with an Atomic agent (atomic_lib): login, synced device list, sharing. Plan, not yet implemented.
+- [docs/ATOMIC.md](docs/ATOMIC.md) — one synced list of a person's devices through atomic_lib, instead of one pairing per pair. Plan, not yet implemented.
 - [docs/HDR.md](docs/HDR.md) — HDR10 passthrough plan (10-bit PQ/BT.2020 end to end). Why
   tone-mapping can't fix the washed-out HDR picture, and the staged path that can.
 - [docs/UPDATES.md](docs/UPDATES.md) — desktop self-update (signed manifest, `crates/update`), publishing an update, and what Play/App Store need.

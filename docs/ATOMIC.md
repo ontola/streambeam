@@ -1,123 +1,145 @@
-# Atomic: one login for all your devices
+# Atomic: one list of devices instead of one QR code per pair
 
-Plan, not yet implemented (2026-12-30). Using
-[`atomic_lib`](https://crates.io/crates/atomic_lib) (MIT, 0.42.6 on
-crates.io, from `ontola/atomic-server`) so that StreamBeam knows *who* you are,
-not only *which device* you are, and so your devices find each other without
-scanning a QR code per pair.
+Plan, not yet implemented. First version 2026-12-30, rewritten the same day
+after reading the code of `ontola/atomic-server` (commit `eecf051`) and testing
+the central idea against it. Uses
+[`atomic_lib`](https://crates.io/crates/atomic_lib) (MIT, beta, 0.42.6).
 
 See also: [PROTOCOL.md](PROTOCOL.md) (Hello, pairing) · [WAN.md](WAN.md)
 (iroh, PR 17) · [WOL.md](WOL.md) · [PROGRESS.md](PROGRESS.md).
 
+## In short
+
+- Each device keeps **its own key**. A shared Atomic workspace (a Drive) named
+  "StreamBeam" lists which device keys may connect.
+- Your Atomic account **manages** that list. Its secret is never stored by
+  StreamBeam.
+- A lost device is removed from the list once, and every host that has synced
+  the change refuses it.
+
 ## What we have today
 
-- Every install has its own Ed25519 device key (`crates/net/src/identity.rs`).
-- Trust is per pair of devices. A host keeps `paired.json` (client keys plus
-  view-only); a viewer keeps the hosts it knows (`saved_host.json`, and
-  `known_hosts.json` in PR 26). Each pair needs one QR scan or one approval.
-- Three devices and three computers means up to nine pairings, and each list
-  is kept on one device only. Removing access (PR 27) is per host.
+- Every install has its own Ed25519 device key (`crates/net/src/identity.rs`),
+  proven in the TLS handshake.
+- Trust is per pair. A host keeps `paired.json`; a viewer keeps the hosts it
+  knows (`saved_host.json`, a list in PR 26). Three viewers and three hosts
+  need nine pairings, and removing a lost phone (PR 27) must be done on every
+  host.
 
-## What Atomic gives us
+## Why not "sign in with the same account everywhere"
 
-- **Agent = person.** An Atomic agent is an Ed25519 key; its id
-  `did:ad:agent:<pubkey>` contains the public key, so a host can check an
-  agent signature offline, with no server. The same agent secret lives on all
-  of a person's devices (atomic.place sign-in, or a QR/secret import).
-- **Synced data.** A Drive (workspace) of signed resources that syncs between
-  the person's devices over iroh (LAN and internet) or through a server, with
-  CRDT merging. `atomic_lib` already does node keys, peer pairing, known
-  peers and offline queues.
-- **Rights and invites.** Read/write grants per resource and signed invite
-  tokens, which fit "give my brother access to the game PC".
-- **Same stack.** `atomic_lib` uses iroh 1.7 and rustls 0.23 with ring, the
-  same versions as PR 17 and our workspace.
+That was the first version of this plan. It is unsafe for remote control:
+
+- An Atomic agent **is** its key, and all devices of a person hold the same
+  secret (`planning/post-quantum-identity.md` in atomic-server). If holding
+  that secret is enough to connect, a lost phone can make a fresh device key
+  and connect again. Blocking its old device key does not help.
+- Atomic will not solve this soon. Agent v2 (keys that can be replaced) is
+  accepted but not built, and its first version has no keys per device.
+- The secret opens the person's whole Atomic account. A game PC, or the
+  Windows SYSTEM service, should not hold it.
 
 ## Design
 
-### 1. Login: the agent proves itself in `Hello`
+### Device key = Atomic agent
 
-Keep the device key and the pinned-key TLS exactly as they are. Add an
-optional agent proof to `Hello` (append-only, protocol v8):
+An agent id is `atomic:agent:<Ed25519 public key>`. The key StreamBeam already
+has therefore is a valid agent, and the TLS handshake already proves that a
+viewer holds it. So:
 
-```
-agent_proof = Ed25519-sign(agent_key,
-    "streambeam-agent-v1" || client_device_pubkey || tls_exporter("streambeam-agent", 32))
-```
+- no new field in `Hello` and no new protocol version for this step;
+- devices in `paired.json` can be moved to the list without pairing again.
 
-Bound to this TLS session like the pairing proof, so it cannot be replayed.
-The host verifies it against the agent id in the message (no network) and
-then decides:
+Always go through `atomic_lib` to compare and verify ids. Agent v2 ids are
+hashes, so our own parsing of the key would break.
 
-- agent is the host's **owner** (set when the host is signed in) → trusted,
-  no QR, no prompt; the device key is added to `paired.json` with the agent
-  next to it;
-- agent has a **grant** on this host (see 3) → trusted with that grant's
-  rights (view-only or control);
-- otherwise → today's flow (QR proof or approval). Invariant kept: nothing is
-  sent before `Hello` is verified.
+### The list
 
-Signing in stays optional. Without it, everything works as now.
+One Drive per person, not public, with one resource per device: name,
+platform, device key, addresses, iroh node id, Wake-on-LAN data, last seen.
 
-### 2. My devices: a StreamBeam folder in the person's Drive
-
-Each signed-in install writes one resource about itself:
-
-| Field | Example |
+| Who | Right on the Drive |
 |---|---|
-| name, platform, role | "Mancave", windows, host |
-| device public key | the key we already pin |
-| addresses, iroh node id | LAN addrs, `did:ad:node:…` |
-| Wake-on-LAN | MAC, broadcast address |
-| last seen, app version | |
+| your Atomic account (optional) | write: manage devices from atomic.place, and recover when all devices are lost |
+| your computers, and devices you allow to manage | write |
+| other viewers | read |
 
-Every viewer then lists all your computers right away (this replaces the
-per-device `known_hosts.json` for signed-in users), can wake any of them, and
-the "Who can connect" page (PR 27) shows the same list on every host.
-Settings worth syncing (quality presets, per-host display choice) can live in
-the same folder later.
+The host's check in `Hello`: is the key that TLS proved on the Drive's list?
+Yes: connect. No: today's flow (QR proof or approval). `paired.json` stays as
+the local record, for view-only, and for hosts that do not use a list. A key
+removed on the host itself is refused, whatever the list says.
 
-### 3. Sharing with other people
+A StreamBeam list must use its **own** Drive. Reading a Drive is what admits a
+device, so sharing it for another purpose would hand out access.
 
-A host owner grants another agent access to the host's resource, with an
-Atomic invite link instead of a QR on screen. The grant is the rights check in
-step 1. View-only maps to a read grant, control to write.
+### Adding a device
+
+Scan the StreamBeam QR code of any one of your computers, as now. After
+approval that host adds the device to the list, and the other hosts get it by
+sync. One scan per new device instead of one per pair. A device that adds a
+computer needs write access itself.
+
+We keep our own QR code: it works once. An Atomic invite redeemed between two
+devices has no usage limit, only an expiry time.
+
+### Other people
+
+Per computer, not through the list, or they could reach all your computers.
+Later step: a grant on that computer's own resource, view-only or control.
 
 ## Where the code goes
 
-- **Rust, not the Flutter packages.** The host is a headless Rust binary
-  (also the Windows SYSTEM service), so it needs `atomic_lib` in Rust anyway.
-  The app already has one flutter_rust_bridge crate (`app/rust`); adding
-  `atomic_sync_flutter` would put a second Rust library and a second iroh
-  endpoint in the app (larger app, and a risk of clashing Rust symbols when iOS links both statically).
-  So: `atomic_lib` behind a new crate `crates/account` used by `host` and
-  `app/rust`, with our own small Dart API. The `atomic_sync_ui` widgets
-  (user panel, device list) may still be reusable later; check then.
-- `crates/proto`: only the new `Hello` field (stays pure).
-- Use as few `atomic_lib` features as possible (`db`, `iroh`); check build
-  time and binary size on Android and iOS before going further.
+- `atomic_lib` in Rust, in a new crate `crates/account` used by `host` and
+  `app/rust`. Not the `atomic_sync_flutter` package: the host is Rust without
+  Flutter, and a second bridge would put a second Rust library in the app.
+- Features `db` and `iroh` only.
+- Keep the video on our own connection. Atomic has *app streams*
+  (`lib/src/sync/app_stream.rs`: messages and datagrams to a device of a
+  Drive), which is close to what PR 17 does. But it uses n0's public relays
+  with no setting for our own, and we measured about 375 kbps there. It would
+  also mean moving the protocol off quinn. Worth another look once atomic_lib
+  accepts an endpoint or relay list from the app.
 
-## Risks and open points
+## Tested
 
-- **Revoking one lost device.** All devices share one agent secret, so
-  removing a phone from the list does not stop it signing as you. Real
-  revocation needs agent key rotation (or per-device delegation) in Atomic
-  itself. Until then, a host can still remove the device key from
-  `paired.json` and refuse that key even with a valid agent proof.
-  **[Decision needed]** whether that is good enough for v1.
-- **Windows SYSTEM service.** It needs the agent secret readable by SYSTEM
-  only (the same rules as SECURE_DESKTOP.md), not the user's keychain.
-- **iOS keychain.** StreamBeam is signed by a different Apple team than the
-  Atomic apps (INT-026), so it cannot read atomic.place's keychain entry; the
-  person signs in once in StreamBeam.
-- **One iroh endpoint.** PR 17 and `atomic_lib` both run iroh. Ideally one
-  endpoint serves both (StreamBeam ALPN next to Atomic sync); first version
-  may run two.
+A throwaway test inside `atomic_lib` at `eecf051` (one host, a Drive, a key
+each for a phone and a laptop):
+
+| Situation | Result |
+|---|---|
+| Phone not on the list | refused |
+| Phone added with read access | admitted |
+| Phone with read access tries to change the list | refused |
+| Phone removed | refused; the laptop still gets in |
+| Removed phone tries to add itself again | refused |
+| Any holder of the account secret (the first version of this plan) | admitted |
+
+This used `atomic_lib`'s access check in one process. **Not tested yet:** sync
+of a removal between two real devices, StreamBeam's own handshake on top of
+it, and app size.
+
+## Risks
+
+- **Removal is not instant.** A host that has not synced yet still admits the
+  device. Show per host when it last synced, and keep "remove here" working
+  offline.
+- **A stolen device with write access** can change the list until it is
+  removed. That is why viewers get read access by default.
+- **Weight.** Next to PR 17, `atomic_lib` adds 88 more crates (by name) to the
+  host. Measure app size and build time in step 1 before going on.
+- **Beta.** Breaking changes are expected before 1.0 and part of what we need
+  is labelled internal. Pin the version and keep all calls in `crates/account`.
+- **Two iroh endpoints** at first: Atomic starts its own. They need different
+  node keys.
+- **Rust version.** atomic-server builds with 1.98.1, this repo pins 1.95.0.
 
 ## Steps
 
-1. Sign in (import an agent secret or atomic.place sign-in), store it, send
-   `agent_proof`; host owner setting; same-agent devices connect without QR.
-2. Device registry in the Drive; viewer lists all my computers; wake any.
-3. Grants and invite links for other people; "Who can connect" shows grants.
-4. Share one iroh endpoint with PR 17.
+0. Land PR 26 (remember all computers) and PR 27 (who can connect) first. Both
+   change the code this builds on.
+1. Trial: `crates/account` with two devices and one list, measured on Windows
+   and Android (size, build time, time for a removal to arrive).
+2. The list in the app: all your computers on every device, one scan per
+   device, wake any of them, remove a device everywhere.
+3. Connect an Atomic account to manage the list.
+4. Access for other people, per computer.
