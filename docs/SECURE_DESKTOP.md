@@ -187,6 +187,9 @@ just documented (`crates/svc/src/trust.rs`):
 - A development box can opt out with `streambeam-svc install
   --allow-user-writable` (elevated). The choice is stored as
   `AllowUserWritableWorker` in the service's own registry key.
+- The app's "Who can connect" screen edits that shared `paired.json` while
+  the service runs the host; the worker re-reads it every 2 s (and before each
+  Hello), disconnecting removed devices and applying view-only changes.
 - The worker's data dir (shared identity and `paired.json`) is stored as
   `WorkerDataDir` in `HKLM\SYSTEM\CurrentControlSet\Services\StreamBeamHost\Parameters`,
   which only administrators can write. The old

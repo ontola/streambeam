@@ -7,7 +7,7 @@ use streambeam_proto::pair::{PAIR_EXPORTER_LEN, compute_pair_proof, verify_pair_
 
 use crate::error::{NetError, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairedClient {
     pub pubkey: [u8; 32],
     pub name: String,
@@ -16,10 +16,39 @@ pub struct PairedClient {
     /// field existed keep full control.
     #[serde(default = "default_can_control")]
     pub can_control: bool,
+    /// When the person approved this device (Unix seconds). `None` for
+    /// pairings stored before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_unix: Option<u64>,
+    /// When this device last connected (Unix seconds), for the "who can
+    /// connect" screen. `None` until its first connection on this build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_unix: Option<u64>,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn default_can_control() -> bool {
     true
+}
+
+impl PairedClient {
+    /// A device the person approved just now, with full control.
+    fn approved_now(pubkey: [u8; 32], name: &str) -> Self {
+        let now = now_unix();
+        Self {
+            pubkey,
+            name: name.to_owned(),
+            can_control: true,
+            paired_unix: Some(now),
+            last_seen_unix: Some(now),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -89,6 +118,19 @@ impl PairingStore {
         })
     }
 
+    /// Take over the paired list from `path` when another process changed it
+    /// (the app editing pairings while the Windows service runs the host).
+    /// Keeps the current pairing code. Returns `true` when the list changed;
+    /// a missing file means nobody is paired.
+    pub fn reload_from(&mut self, path: &Path) -> Result<bool> {
+        let fresh = Self::load_from(path)?;
+        if fresh.paired == self.paired {
+            return Ok(false);
+        }
+        self.paired = fresh.paired;
+        Ok(true)
+    }
+
     pub fn save_to(&self, path: &Path) -> Result<()> {
         let file = PersistedPairing {
             paired: self.paired.clone(),
@@ -121,6 +163,21 @@ impl PairingStore {
         match self.paired.iter_mut().find(|c| &c.pubkey == pubkey) {
             Some(c) => {
                 c.can_control = allow;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Record that a paired device just connected, and refresh its name if
+    /// it now calls itself something else. Returns `false` for an unknown key.
+    pub fn touch(&mut self, pubkey: &[u8; 32], name: &str) -> bool {
+        match self.paired.iter_mut().find(|c| &c.pubkey == pubkey) {
+            Some(c) => {
+                c.last_seen_unix = Some(now_unix());
+                if !name.is_empty() && c.name != name {
+                    c.name = name.to_owned();
+                }
                 true
             }
             None => false,
@@ -217,11 +274,8 @@ impl PairingStore {
         if self.is_paired(&client_pubkey) {
             return;
         }
-        self.paired.push(PairedClient {
-            pubkey: client_pubkey,
-            name: client_name.to_owned(),
-            can_control: true,
-        });
+        self.paired
+            .push(PairedClient::approved_now(client_pubkey, client_name));
     }
 
     /// Enroll a device the person approved interactively *without* a QR
@@ -231,11 +285,8 @@ impl PairingStore {
         if self.is_paired(&client_pubkey) {
             return;
         }
-        self.paired.push(PairedClient {
-            pubkey: client_pubkey,
-            name: client_name.to_owned(),
-            can_control: true,
-        });
+        self.paired
+            .push(PairedClient::approved_now(client_pubkey, client_name));
     }
 
     /// Validate and (if the proof is cryptographically verified) enroll in
@@ -302,6 +353,8 @@ mod tests {
             pubkey: [7u8; 32],
             name: "phone".into(),
             can_control: false,
+            paired_unix: Some(1_700_000_000),
+            last_seen_unix: None,
         });
         store.save_to(&path).unwrap();
 
@@ -309,6 +362,8 @@ mod tests {
         assert_eq!(loaded.paired_clients().len(), 1);
         assert_eq!(loaded.paired_clients()[0].name, "phone");
         assert!(!loaded.can_control(&[7u8; 32]));
+        assert_eq!(loaded.paired_clients()[0].paired_unix, Some(1_700_000_000));
+        assert_eq!(loaded.paired_clients()[0].last_seen_unix, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -318,5 +373,44 @@ mod tests {
         let json = r#"{"paired":[{"pubkey":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"name":"old"}]}"#;
         let file: PersistedPairing = serde_json::from_str(json).unwrap();
         assert!(file.paired[0].can_control);
+        assert_eq!(file.paired[0].paired_unix, None);
+    }
+
+    #[test]
+    fn touch_records_last_seen_and_new_name() {
+        let mut store = PairingStore::new();
+        store.enroll_approved([3u8; 32], "Pixel");
+        assert!(store.paired_clients()[0].paired_unix.is_some());
+        store.paired[0].last_seen_unix = None;
+        assert!(store.touch(&[3u8; 32], "Pixel 9"));
+        assert!(store.paired_clients()[0].last_seen_unix.is_some());
+        assert_eq!(store.paired_clients()[0].name, "Pixel 9");
+        assert!(!store.touch(&[4u8; 32], "other"));
+    }
+
+    #[test]
+    fn reload_picks_up_outside_edits_and_keeps_the_code() {
+        let dir = std::env::temp_dir().join("streambeam-test-reload");
+        let path = dir.join("paired.json");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut host = PairingStore::new();
+        host.enroll_approved([5u8; 32], "phone");
+        host.enroll_approved([6u8; 32], "tablet");
+        host.save_to(&path).unwrap();
+        let token = host.mint_token(600);
+        assert!(!host.reload_from(&path).unwrap(), "unchanged file");
+
+        // Another process removes the tablet and makes the phone view-only.
+        let mut other = PairingStore::load_from(&path).unwrap();
+        other.forget(&[6u8; 32]);
+        other.set_can_control(&[5u8; 32], false);
+        other.save_to(&path).unwrap();
+
+        assert!(host.reload_from(&path).unwrap());
+        assert!(!host.is_paired(&[6u8; 32]));
+        assert!(!host.can_control(&[5u8; 32]));
+        assert_eq!(host.active_token(), Some(token));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

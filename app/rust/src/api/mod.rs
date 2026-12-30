@@ -1191,6 +1191,28 @@ pub struct HostClientInfo {
     pub can_control: bool,
 }
 
+/// A device that may connect to this host without a new approval.
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "android", target_os = "macos")),
+    allow(dead_code)
+)]
+pub struct HostPairedDevice {
+    /// The name it gave when it last connected; self-reported.
+    pub name: String,
+    pub pubkey: Vec<u8>,
+    /// Short form of the device key, e.g. `ab12-cd34-ef56`.
+    pub fingerprint: String,
+    /// `false` when it may only watch.
+    pub can_control: bool,
+    /// Connected to this host right now.
+    pub connected: bool,
+    /// When it was approved (Unix seconds); unknown for older pairings.
+    pub paired_unix: Option<i64>,
+    /// When it last connected (Unix seconds); unknown until it reconnects.
+    pub last_seen_unix: Option<i64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct HostPairRequest {
     pub id: u64,
@@ -1427,6 +1449,54 @@ pub fn host_forget_client(addr: String) -> Result<bool, String> {
     #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
     {
         let _ = addr;
+        Err("hosting is not supported on this platform".into())
+    }
+}
+
+/// Every device that can connect to this host without asking again,
+/// connected ones first, then the most recently seen.
+#[flutter_rust_bridge::frb(sync)]
+pub fn host_paired_devices() -> Result<Vec<HostPairedDevice>, String> {
+    #[cfg(any(target_os = "windows", target_os = "android", target_os = "macos"))]
+    return crate::host::paired_devices().map(|list| {
+        list.into_iter()
+            .map(|d| HostPairedDevice {
+                name: d.name,
+                pubkey: d.pubkey,
+                fingerprint: d.fingerprint,
+                can_control: d.can_control,
+                connected: d.connected,
+                paired_unix: d.paired_unix.map(|t| t as i64),
+                last_seen_unix: d.last_seen_unix.map(|t| t as i64),
+            })
+            .collect()
+    });
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
+    Err("hosting is not supported on this platform".into())
+}
+
+/// Remove a device's access, connected or not: it is disconnected and needs
+/// the QR code and a new approval to come back.
+#[flutter_rust_bridge::frb(sync)]
+pub fn host_forget_device(pubkey: Vec<u8>) -> Result<bool, String> {
+    #[cfg(any(target_os = "windows", target_os = "android", target_os = "macos"))]
+    return crate::host::forget_device(&pubkey);
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
+    {
+        let _ = pubkey;
+        Err("hosting is not supported on this platform".into())
+    }
+}
+
+/// Make a paired device view-only (`allow = false`) or give it control back,
+/// connected or not.
+#[flutter_rust_bridge::frb(sync)]
+pub fn host_set_device_control(pubkey: Vec<u8>, allow: bool) -> Result<bool, String> {
+    #[cfg(any(target_os = "windows", target_os = "android", target_os = "macos"))]
+    return crate::host::set_device_control(&pubkey, allow);
+    #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "macos")))]
+    {
+        let _ = (pubkey, allow);
         Err("hosting is not supported on this platform".into())
     }
 }
