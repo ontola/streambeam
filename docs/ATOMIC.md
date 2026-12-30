@@ -114,31 +114,58 @@ each for a phone and a laptop):
 | Removed phone tries to add itself again | refused |
 | Any holder of the account secret (the first version of this plan) | admitted |
 
-This used `atomic_lib`'s access check in one process. **Not tested yet:** sync
-of a removal between two real devices, StreamBeam's own handshake on top of
-it, and app size.
+### Trial with running programs
+
+[`trials/device-list`](../trials/device-list) (2026-12-30): two hosts and a
+viewer as three programs on one Linux machine, with StreamBeam's own TLS
+handshake in front of the list.
+
+| Situation | Result |
+|---|---|
+| Phone added on the desktop only | also gets into the laptop, without pairing there |
+| Adding or removing, both hosts on | reaches the other host in 5 to 7 ms (median, 10 rounds each, slowest 12) |
+| Removed phone rewrites its own copy of the list | still refused by both |
+| Laptop was off during the removal | **lets the phone in right after its start**, refuses it after 4 s |
+
+| Windows program, stripped | On disk | gzip |
+|---|---|---|
+| StreamBeam networking only | 7.0 MB | 3.0 MB |
+| with iroh, as in PR 17 | 19.3 MB | 8.2 MB |
+| with the list (`atomic_lib`) | 48.5 MB | 19.9 MB |
+
+A first Windows build took 4.6 minutes on 4 cores, and it builds with our Rust
+1.95.0. `atomic_lib` 0.42.6 does **not** compile with the newest `loro` crates
+(`loro` 1.18.0 accepts `loro-internal` 1.21.4, which breaks it); the trial's
+`Cargo.lock` holds them at 1.18.0.
+
+**Not tested:** two real devices, delays on Wi-Fi or over the internet, the
+Windows program actually running, and size on Android and iOS.
 
 ## Risks
 
-- **Removal is not instant.** A host that has not synced yet still admits the
-  device. Show per host when it last synced, and keep "remove here" working
-  offline.
+- **Removal is not instant.** A host that was off still admits the device until
+  it has synced, seen in the trial. After a start, a host should first try to
+  reach another device on the list, and only then trust it. If no other device
+  is on, it cannot know. Show per host when it last synced, and keep "remove
+  here" working offline.
+- **A running session** does not end by itself when its device is removed. The
+  host must close it when the list changes.
 - **A stolen device with write access** can change the list until it is
   removed. That is why viewers get read access by default.
-- **Weight.** Next to PR 17, `atomic_lib` adds 88 more crates (by name) to the
-  host. Measure app size and build time in step 1 before going on.
+- **Weight.** About 12 MB more download per platform next to PR 17 (see
+  Tested). It brings a whole data engine, search included, for a short list.
+  Ask for a smaller feature set in atomic_lib.
 - **Beta.** Breaking changes are expected before 1.0 and part of what we need
   is labelled internal. Pin the version and keep all calls in `crates/account`.
 - **Two iroh endpoints** at first: Atomic starts its own. They need different
   node keys.
-- **Rust version.** atomic-server builds with 1.98.1, this repo pins 1.95.0.
 
 ## Steps
 
 0. Land PR 26 (remember all computers) and PR 27 (who can connect) first. Both
    change the code this builds on.
-1. Trial: `crates/account` with two devices and one list, measured on Windows
-   and Android (size, build time, time for a removal to arrive).
+1. Trial: done for programs on one machine, see Tested. Still to do: two real
+   devices, and size on Android and iOS.
 2. The list in the app: all your computers on every device, one scan per
    device, wake any of them, remove a device everywhere.
 3. Connect an Atomic account to manage the list.
