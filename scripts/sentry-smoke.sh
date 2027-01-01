@@ -18,7 +18,7 @@ send() { # $1 = item type, $2 = payload JSON
   local id
   id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
   printf '{"event_id":"%s","dsn":"%s"}\n{"type":"%s"}\n%s\n' \
-    "$id" "$DSN" "$1" "$(printf '%s' "$2" | sed "s/@ID@/$id/" |
+    "$id" "$DSN" "$1" "$(printf '%s' "$2" | sed "s/@ID@/$id/g" |
       python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)))')" |
     curl -sSf -X POST -H 'Content-Type: application/x-sentry-envelope' \
       --data-binary @- "$URL"
@@ -34,6 +34,7 @@ send event '{"event_id":"@ID@","timestamp":"'"$NOW"'","platform":"other",
 # app does (GlitchTip shows standalone feedback items nowhere).
 send event '{"event_id":"@ID@","timestamp":"'"$NOW"'","platform":"other",
 "level":"info","environment":"smoke-test","release":"'"$RELEASE"'",
+"fingerprint":["feedback","@ID@"],
 "message":{"formatted":"Feedback: Test feedback from scripts/sentry-smoke.sh"},
 "tags":{"soort":"feedback","source":"sentry-smoke.sh","screen":"home",
 "app_version":"smoke","platform":"script"},

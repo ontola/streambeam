@@ -246,7 +246,13 @@ SentryEvent feedbackEvent({
   if (first.length > 80) first = '${first.substring(0, 79)}…';
   final c = contact?.trim() ?? '';
   final isEmail = _email.hasMatch(c);
+  // Its own random id as fingerprint, so two messages that start the same
+  // way are still two GlitchTip issues. New per message; says nothing about
+  // the device or the person.
+  final id = SentryId.newId();
   return SentryEvent(
+    eventId: id,
+    fingerprint: ['feedback', id.toString()],
     level: SentryLevel.info,
     message: SentryMessage('Feedback: $first'),
     tags: {'soort': 'feedback', ...context, 'error_ref': ?errorId},

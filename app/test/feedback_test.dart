@@ -65,6 +65,9 @@ void main() {
         'error_ref': 'abc',
       });
       expect(e.user?.email, 'joe@example.com');
+      final again = feedbackEvent(message: 'Audio stutters', context: const {});
+      expect(e.fingerprint, ['feedback', e.eventId.toString()]);
+      expect(again.fingerprint, isNot(e.fingerprint));
       expect(e.user?.name, isNull);
     });
 

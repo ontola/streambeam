@@ -31,7 +31,8 @@ Code: [`app/lib/error_reporting.dart`](../app/lib/error_reporting.dart) and
 
 Feedback is sent as an ordinary info-level event, `Feedback: <first line>`,
 with the full text in `extra.feedback`, the context as tags, `soort=feedback`,
-`error_ref` when linked, and the contact in `user` (email, or name as
+`error_ref` when linked, a fingerprint of its own random event id (so
+messages with the same first line stay separate issues), and the contact in `user` (email, or name as
 username and name) only when the person typed one. Not `captureFeedback`:
 Ontola's GlitchTip stores standalone feedback but shows it nowhere and sends
 no mail for it. Feedback is sent whether or not crash reports are on.
