@@ -5,13 +5,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
-/// Sentry project `ontola-eu/streambeam`. A DSN only allows sending events, so it
-/// is fine in a public repo; `--dart-define=SENTRY_DSN=` (empty) turns
+/// Project `streambeam` on Ontola's own GlitchTip (monitor.ontola.io), which
+/// speaks the Sentry protocol, so the Sentry SDK is used as is. A DSN only
+/// allows sending events, so it is fine in a public repo; `--dart-define=SENTRY_DSN=` (empty) turns
 /// Sentry off entirely, e.g. for a fork.
 const _sentryDsn = String.fromEnvironment(
   'SENTRY_DSN',
   defaultValue:
-      'https://6b6d5cb9dc6587c064efe6bfe70b4d99@o4512674942418944.ingest.de.sentry.io/4512674946809936',
+      'https://4389d816978543a9b619cb5da6332c9e@monitor.ontola.io/15',
 );
 
 const _settingsFile = 'error_reporting.json';

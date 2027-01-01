@@ -1,9 +1,13 @@
 # Error reporting and feedback
 
-Errors and feedback from the app go to the Sentry project
-[`ontola-eu/streambeam`](https://ontola-eu.sentry.io/projects/streambeam/),
-in Sentry's EU region (Frankfurt, `de.sentry.io`). Ontola's products
-moved there from the US org `ontola` on 27 December 2026.
+Errors and feedback from the app go to project `streambeam` (id 15) on
+Ontola's own [GlitchTip](https://monitor.ontola.io) server, at Hetzner in
+Germany (ontola-internal decision INT-027, 1 January 2027; server config in
+its `infra/glitchtip/`). GlitchTip accepts the Sentry protocol, so the app
+uses the Sentry SDK (`sentry_flutter`) unchanged; only the DSN points at
+GlitchTip. Earlier drafts of this work used Sentry (US, then EU); no released
+version ever sent anything there. GlitchTip has no release health and does
+not keep screenshots with feedback; the app sends neither anyway.
 Code: [`app/lib/error_reporting.dart`](../app/lib/error_reporting.dart) and
 [`app/lib/feedback.dart`](../app/lib/feedback.dart).
 
@@ -28,7 +32,7 @@ Code: [`app/lib/error_reporting.dart`](../app/lib/error_reporting.dart) and
 Every event goes through `ErrorReporting.scrub`: no server/device name, no
 user, no request; pairing payloads (`sbm1:`), IPv4/IPv6 addresses, e-mail
 addresses, user names in home-dir paths and this device's own name are
-replaced in messages and stack frames. Sentry receives the sender's IP
+replaced in messages and stack frames. GlitchTip receives the sender's IP
 address as part of the HTTPS request; `sendDefaultPii` is off, so the SDK
 does not attach it to events.
 
@@ -56,7 +60,7 @@ GitHub during the CMake step. Linux also needs libcurl headers
 
 `./scripts/sentry-smoke.sh` sends one synthetic error and one test feedback
 message (environment `smoke-test`). Both should show up in the project within
-a minute. The Claude cloud container cannot reach `*.ingest.de.sentry.io`, so
+a minute. The Claude cloud container cannot reach `monitor.ontola.io`, so
 run it from a normal machine.
 
 ## Not done yet
@@ -64,7 +68,8 @@ run it from a normal machine.
 - **Readable native stack traces.** Dart traces are readable as long as
   release builds are not obfuscated (they are not). Native crashes (Rust
   `librust_lib_streambeam`, MediaCodec, NVENC) need debug files uploaded with
-  `sentry-cli debug-files upload` in the release workflows, which needs a
-  `SENTRY_AUTH_TOKEN` secret.
+  `sentry-cli --url https://monitor.ontola.io debug-files upload --org ontola
+  --project streambeam` in the release workflows, which needs a GlitchTip
+  auth token as a `SENTRY_AUTH_TOKEN` secret.
 - **Standalone host and service** (`streambeam-host`, `streambeam-svc`) do
-  not report to Sentry; they log to `host.log`.
+  not report errors; they log to `host.log`.
