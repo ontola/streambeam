@@ -30,7 +30,13 @@ send event '{"event_id":"@ID@","timestamp":"'"$NOW"'","platform":"other",
 "level":"error","environment":"smoke-test","release":"'"$RELEASE"'",
 "tags":{"source":"sentry-smoke.sh"},
 "exception":{"values":[{"type":"SmokeTestError","value":"Synthetic error from scripts/sentry-smoke.sh"}]}}'
-send feedback '{"event_id":"@ID@","timestamp":"'"$NOW"'","platform":"other",
+# Feedback goes out as an ordinary info event tagged soort=feedback, like the
+# app does (GlitchTip shows standalone feedback items nowhere).
+send event '{"event_id":"@ID@","timestamp":"'"$NOW"'","platform":"other",
 "level":"info","environment":"smoke-test","release":"'"$RELEASE"'",
-"contexts":{"feedback":{"message":"Test feedback from scripts/sentry-smoke.sh"}}}'
+"message":{"formatted":"Feedback: Test feedback from scripts/sentry-smoke.sh"},
+"tags":{"soort":"feedback","source":"sentry-smoke.sh","screen":"home",
+"app_version":"smoke","platform":"script"},
+"extra":{"feedback":"Test feedback from scripts/sentry-smoke.sh"},
+"user":{"email":"smoke-test@example.com"}}'
 echo "Check https://$HOST/ontola/issues?project=$PROJECT&environment=smoke-test"

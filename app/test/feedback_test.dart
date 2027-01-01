@@ -48,6 +48,75 @@ void main() {
     expect(out.message?.formatted, 'connect to [address] failed');
   });
 
+  group('feedback event', () {
+    test('is an info message tagged soort=feedback with context', () {
+      final e = feedbackEvent(
+        message: 'Audio stutters\nafter 10 minutes on 192.168.1.5',
+        contact: ' joe@example.com ',
+        context: const {'screen': 'home', 'app_version': '0.2.1 (5)'},
+        errorId: 'abc',
+      );
+      expect(e.level, SentryLevel.info);
+      expect(e.message?.formatted, 'Feedback: Audio stutters');
+      expect(e.tags, {
+        'soort': 'feedback',
+        'screen': 'home',
+        'app_version': '0.2.1 (5)',
+        'error_ref': 'abc',
+      });
+      expect(e.user?.email, 'joe@example.com');
+      expect(e.user?.name, isNull);
+    });
+
+    test('puts a name in user.name and leaves user out when empty', () {
+      final named = feedbackEvent(
+        message: 'hi',
+        contact: 'Joe',
+        context: const {},
+      );
+      expect(named.user?.name, 'Joe');
+      expect(named.user?.email, isNull);
+      expect(
+        feedbackEvent(message: 'hi', contact: '  ', context: const {}).user,
+        isNull,
+      );
+    });
+
+    test('passes the filter with crash reports off and keeps the contact', () {
+      ErrorReporting.instance.crashReports.value = false;
+      final out = ErrorReporting.instance.filter(
+        feedbackEvent(
+          message: 'Stream froze at 10.0.0.2',
+          contact: 'joe@example.com',
+          context: const {},
+        ),
+      );
+      expect(out, isNotNull);
+      expect(out!.user?.email, 'joe@example.com');
+      expect(out.user?.ipAddress, isNull);
+      // ignore: deprecated_member_use
+      expect(out.extra?['feedback'], 'Stream froze at [address]');
+    });
+
+    test('errors are dropped while crash reports are off', () {
+      ErrorReporting.instance.crashReports.value = false;
+      expect(
+        ErrorReporting.instance.filter(
+          SentryEvent(message: SentryMessage('x')),
+        ),
+        isNull,
+      );
+      ErrorReporting.instance.crashReports.value = true;
+      expect(
+        ErrorReporting.instance.filter(
+          SentryEvent(message: SentryMessage('x')),
+        ),
+        isNotNull,
+      );
+      ErrorReporting.instance.crashReports.value = false;
+    });
+  });
+
   testWidgets('feedback dialog shows what is sent and sends it', (
     tester,
   ) async {

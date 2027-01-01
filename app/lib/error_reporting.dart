@@ -11,8 +11,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 /// Sentry off entirely, e.g. for a fork.
 const _sentryDsn = String.fromEnvironment(
   'SENTRY_DSN',
-  defaultValue:
-      'https://4389d816978543a9b619cb5da6332c9e@monitor.ontola.io/15',
+  defaultValue: 'https://4389d816978543a9b619cb5da6332c9e@monitor.ontola.io/15',
 );
 
 const _settingsFile = 'error_reporting.json';
@@ -114,6 +113,12 @@ class ErrorReporting {
   }
 
   /// Sends feedback. Returns false when nothing could be sent.
+  ///
+  /// Feedback goes out as an ordinary info-level event tagged
+  /// `soort=feedback`, not through `captureFeedback`: Ontola's GlitchTip
+  /// stores standalone feedback but shows it nowhere and mails nobody about
+  /// it (ontola-internal `strategie/app-werkwijze.md` §2). It is sent even
+  /// when crash reports are off, because the person pressed Send.
   Future<bool> sendFeedback({
     required String message,
     String? contact,
@@ -121,25 +126,13 @@ class ErrorReporting {
     String? errorId,
   }) async {
     if (!_started) return false;
-    final trimmedContact = contact?.trim();
-    final email = trimmedContact != null && trimmedContact.contains('@')
-        ? trimmedContact
-        : null;
-    final name = trimmedContact != null && trimmedContact.isNotEmpty
-        ? (email == null ? trimmedContact : null)
-        : null;
-    final id = await Sentry.captureFeedback(
-      SentryFeedback(
-        message: message.trim(),
-        contactEmail: email,
-        name: name,
-        associatedEventId: errorId == null ? null : SentryId.fromId(errorId),
+    final id = await Sentry.captureEvent(
+      feedbackEvent(
+        message: message,
+        contact: contact,
+        context: context,
+        errorId: errorId,
       ),
-      withScope: (scope) {
-        for (final e in context.entries) {
-          scope.setTag(e.key, e.value);
-        }
-      },
     );
     return id != SentryId.empty();
   }
@@ -175,9 +168,7 @@ class ErrorReporting {
           ..enablePrintBreadcrumbs = false
           ..enableAutoNativeBreadcrumbs = false
           ..enableUserInteractionBreadcrumbs = false
-          ..beforeSend = ((event, hint) =>
-              crashReports.value ? scrub(event) : null)
-          ..beforeSendFeedback = ((event, hint) => scrub(event));
+          ..beforeSend = ((event, hint) => filter(event));
       });
       _started = true;
     } catch (e) {
@@ -185,10 +176,27 @@ class ErrorReporting {
     }
   }
 
+  /// Lets feedback through always and everything else only after opt-in,
+  /// scrubbed either way.
+  SentryEvent? filter(SentryEvent event) {
+    if (isFeedback(event)) return scrub(event);
+    return crashReports.value ? scrub(event) : null;
+  }
+
   /// Removes what could identify a person or their network from an event.
+  /// The contact details someone typed into the feedback dialog stay: they
+  /// were given on purpose, so we can answer.
   SentryEvent scrub(SentryEvent event) {
+    final feedback = isFeedback(event);
     event.serverName = null;
-    event.user = null;
+    final user = event.user;
+    event.user = feedback && user != null
+        ? SentryUser(
+            email: user.email,
+            username: user.username,
+            name: user.name,
+          )
+        : null;
     event.breadcrumbs = null;
     event.request = null;
     final device = event.contexts.device;
@@ -205,14 +213,55 @@ class ErrorReporting {
         if (f.fileName != null) f.fileName = scrubText(f.fileName!, _sensitive);
       }
     }
-    final feedback = event.contexts.feedback;
-    if (feedback != null) {
+    // GlitchTip shows `extra` on the issue page; contexts are less visible.
+    // ignore: deprecated_member_use
+    final extra = event.extra;
+    if (extra != null && extra['feedback'] is String) {
       // What someone typed is theirs to send, but a pasted pairing link or
       // address still gets cut: it is never needed to understand a bug.
-      feedback.message = scrubText(feedback.message, const {});
+      // ignore: deprecated_member_use
+      event.extra = {
+        ...extra,
+        'feedback': scrubText(extra['feedback'] as String, const {}),
+      };
     }
     return event;
   }
+}
+
+bool isFeedback(SentryEvent event) => event.tags?['soort'] == 'feedback';
+
+/// The event the feedback dialog sends: `Feedback: <first line>` as the
+/// title, the whole text in `extra.feedback`, the dialog's context as tags,
+/// and the contact in `user` only when the person filled it in.
+@visibleForTesting
+SentryEvent feedbackEvent({
+  required String message,
+  String? contact,
+  required Map<String, String> context,
+  String? errorId,
+}) {
+  final text = message.trim();
+  var first = scrubText(text.split('\n').first.trim(), const {});
+  if (first.length > 80) first = '${first.substring(0, 79)}…';
+  final c = contact?.trim() ?? '';
+  final isEmail = _email.hasMatch(c);
+  return SentryEvent(
+    level: SentryLevel.info,
+    message: SentryMessage('Feedback: $first'),
+    tags: {'soort': 'feedback', ...context, 'error_ref': ?errorId},
+    // ignore: deprecated_member_use
+    extra: {'feedback': text},
+    user: c.isEmpty
+        ? null
+        : SentryUser(
+            email: isEmail ? c : null,
+            // SentryUser needs an id, username or email; a typed name is
+            // sent as both username and name.
+            username: isEmail ? null : c,
+            name: isEmail ? null : c,
+          ),
+  );
 }
 
 final _pairing = RegExp(

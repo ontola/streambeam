@@ -29,8 +29,15 @@ Code: [`app/lib/error_reporting.dart`](../app/lib/error_reporting.dart) and
 | Context | app version, OS and version, screen; optionally the id of the last reported error | app version, OS, device model, environment |
 | Never | screenshots, logs, breadcrumbs, host list, pairing data, device name | same, plus no sessions, traces or performance data |
 
+Feedback is sent as an ordinary info-level event, `Feedback: <first line>`,
+with the full text in `extra.feedback`, the context as tags, `soort=feedback`,
+`error_ref` when linked, and the contact in `user` (email, or name as
+username and name) only when the person typed one. Not `captureFeedback`:
+Ontola's GlitchTip stores standalone feedback but shows it nowhere and sends
+no mail for it. Feedback is sent whether or not crash reports are on.
+
 Every event goes through `ErrorReporting.scrub`: no server/device name, no
-user, no request; pairing payloads (`sbm1:`), IPv4/IPv6 addresses, e-mail
+user (apart from a contact typed into feedback), no request; pairing payloads (`sbm1:`), IPv4/IPv6 addresses, e-mail
 addresses, user names in home-dir paths and this device's own name are
 replaced in messages and stack frames. GlitchTip receives the sender's IP
 address as part of the HTTPS request; `sendDefaultPii` is off, so the SDK
