@@ -231,9 +231,11 @@ class ErrorReporting {
 
 bool isFeedback(SentryEvent event) => event.tags?['soort'] == 'feedback';
 
-/// The event the feedback dialog sends: `Feedback: <first line>` as the
-/// title, the whole text in `extra.feedback`, the dialog's context as tags,
-/// and the contact in `user` only when the person filled it in.
+/// The event the feedback dialog sends: `Feedback (<screen>)` as the title,
+/// never text the person typed, because the title ends up in GlitchTip's
+/// alert mail (sent through Postmark in the US). The whole text goes in
+/// `extra.feedback`, the dialog's context in tags, and the contact in `user`
+/// only when the person filled it in.
 @visibleForTesting
 SentryEvent feedbackEvent({
   required String message,
@@ -242,8 +244,6 @@ SentryEvent feedbackEvent({
   String? errorId,
 }) {
   final text = message.trim();
-  var first = scrubText(text.split('\n').first.trim(), const {});
-  if (first.length > 80) first = '${first.substring(0, 79)}…';
   final c = contact?.trim() ?? '';
   final isEmail = _email.hasMatch(c);
   // Its own random id as fingerprint, so two messages that start the same
@@ -254,7 +254,7 @@ SentryEvent feedbackEvent({
     eventId: id,
     fingerprint: ['feedback', id.toString()],
     level: SentryLevel.info,
-    message: SentryMessage('Feedback: $first'),
+    message: SentryMessage('Feedback (${context['screen'] ?? 'app'})'),
     tags: {'soort': 'feedback', ...context, 'error_ref': ?errorId},
     // ignore: deprecated_member_use
     extra: {'feedback': text},

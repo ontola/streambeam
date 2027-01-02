@@ -29,10 +29,12 @@ Code: [`app/lib/error_reporting.dart`](../app/lib/error_reporting.dart) and
 | Context | app version, OS and version, screen; optionally the id of the last reported error | app version, OS, device model, environment |
 | Never | screenshots, logs, breadcrumbs, host list, pairing data, device name | same, plus no sessions, traces or performance data |
 
-Feedback is sent as an ordinary info-level event, `Feedback: <first line>`,
-with the full text in `extra.feedback`, the context as tags, `soort=feedback`,
+Feedback is sent as an ordinary info-level event titled `Feedback (<screen>)`,
+with no user text in the title (the title is in GlitchTip's alert mail, which
+goes through Postmark in the US; the mail holds no message text, tags or
+email address), the full text in `extra.feedback`, the context as tags, `soort=feedback`,
 `error_ref` when linked, a fingerprint of its own random event id (so
-messages with the same first line stay separate issues), and the contact in `user` (email, or name as
+messages never merge into one issue), and the contact in `user` (email, or name as
 username and name) only when the person typed one. Not `captureFeedback`:
 Ontola's GlitchTip stores standalone feedback but shows it nowhere and sends
 no mail for it. Feedback is sent whether or not crash reports are on.
@@ -47,6 +49,12 @@ does not attach it to events.
 While crash reports are off, the native Sentry SDKs (Android, Apple, Windows,
 Linux) are not started at all and the Dart side drops every event that is not
 feedback.
+
+## Retention
+
+Set on the GlitchTip server (ontola-internal `infra/glitchtip/`): events are
+kept 90 days; an issue, with its title, is removed at most 97 days after its
+last event; backups can hold deleted data for about three more weeks.
 
 ## Environments and releases
 

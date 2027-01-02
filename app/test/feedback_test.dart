@@ -57,7 +57,9 @@ void main() {
         errorId: 'abc',
       );
       expect(e.level, SentryLevel.info);
-      expect(e.message?.formatted, 'Feedback: Audio stutters');
+      expect(e.message?.formatted, 'Feedback (home)');
+      // ignore: deprecated_member_use
+      expect(e.extra?['feedback'], startsWith('Audio stutters'));
       expect(e.tags, {
         'soort': 'feedback',
         'screen': 'home',
