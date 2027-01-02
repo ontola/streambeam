@@ -42,9 +42,11 @@ no mail for it. Feedback is sent whether or not crash reports are on.
 Every event goes through `ErrorReporting.scrub`: no server/device name, no
 user (apart from a contact typed into feedback), no request; pairing payloads (`sbm1:`), IPv4/IPv6 addresses, e-mail
 addresses, user names in home-dir paths and this device's own name are
-replaced in messages and stack frames. GlitchTip receives the sender's IP
-address as part of the HTTPS request; `sendDefaultPii` is off, so the SDK
-does not attach it to events.
+replaced in messages and stack frames. `sendDefaultPii` is off, so the SDK does not
+attach the sender's IP address, and since 2 January 2027 Ontola's GlitchTip
+does not store one either (it used to add `user.ip_address` server-side; see
+ontola-internal `infra/glitchtip/`). Privacy text: "We do not store an IP
+address with an error report or feedback."
 
 While crash reports are off, the native Sentry SDKs (Android, Apple, Windows,
 Linux) are not started at all and the Dart side drops every event that is not
