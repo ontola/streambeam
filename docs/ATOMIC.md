@@ -97,8 +97,8 @@ Later step: a grant on that computer's own resource, view-only or control.
   (`lib/src/sync/app_stream.rs`: messages and datagrams to a device of a
   Drive), which is close to what PR 17 does. But it uses n0's public relays
   with no setting for our own, and we measured about 375 kbps there. It would
-  also mean moving the protocol off quinn. Worth another look once atomic_lib
-  accepts an endpoint or relay list from the app.
+  also mean moving the protocol off quinn. With our own endpoint (see below) the
+  relays are ours, but then our protocol can simply run next to Atomic's.
 
 ## Tested
 
@@ -164,35 +164,61 @@ Windows program actually running, and size on Android and iOS.
   removed. That is why viewers get read access by default.
 - **Weight.** With our current release settings about 12 MB more download per
   platform next to PR 17, with `small` about 4.4 MB (see Tested). Turn on LTO
-  first, and use `opt-level = "s"` only where it does not slow down the stream.
+  first (PR 31), and use `opt-level = "s"` only where it does not slow down the
+  stream. These are cross-builds with the gnu toolchain. In PR 31 the real
+  Windows app shrank far less than such a build predicted, so measure again in CI.
 - **Beta.** Breaking changes are expected before 1.0 and part of what we need
   is labelled internal. Pin the version and keep all calls in `crates/account`.
-- **Two iroh endpoints** at first: Atomic starts its own. They need different
-  node keys.
+- **One endpoint for list and video** needs atomic-server PR 3461. Before that
+  Atomic starts its own, which needs a different node key.
 
 ## What the Atomic project says
 
-Their answer of 2027-01-02, from `develop` at `1b1fb59` and measured on Linux.
-None of this is built or planned yet. In their suggested order:
+Asked and answered on 2027-01-02. Joep agreed that they build the first three.
 
-1. **loro does not compile:** a bug in their crate. They can hold
-   `loro-internal`, `loro-common`, `loro-delta` and `loro-kv-store` at
-   `~1.18.0` too. Until then we hold all four ourselves, not only one.
-2. **Leave out aws-lc:** reqwest's `rustls` feature brings a second crypto
-   library next to ring. Without it the extra on top of iroh went from 4.0 to
-   3.4 MB (gzip, `small`). HTTPS was not tested in that build: it needs ring
-   installed as the default provider.
-3. **Our own iroh endpoint and relays:** not possible now.
-   `sync::peer::start` always makes its own endpoint with n0's relays. Syncing
-   outward over our endpoint works (`sync_drive_with_peer_using`), accepting
-   does not, because `AtomicHandler` is not public. It needs a start function
-   that takes an endpoint, and a public handler for our router. Both sides then
-   need the same iroh major version.
+1. **loro does not compile:** fixed in atomic-server PR 3458, released as
+   0.42.8 but not yet on crates.io. Until it is, we hold `loro-internal`,
+   `loro-common`, `loro-delta` and `loro-kv-store` at 1.18.0 ourselves.
+2. **Leave out aws-lc:** in atomic-server PR 3461 (in review, for a version
+   after 0.42.8). ring is the only crypto library, as in StreamBeam. Without
+   aws-lc the extra on top of iroh went from 4.0 to 3.4 MB (gzip, `small`,
+   measured by them on Linux).
+3. **Our own iroh endpoint and relays:** also in PR 3461, see below.
 4. **regex and HTTP**, only if size is still a problem. reqwest stays in our
    build anyway, because iroh uses it. Rules in user schemas need a regex
    engine.
 
 `db` and `iroh` already is the smallest set of features.
+
+### Atomic on our own endpoint
+
+`sync::peer::start_with_endpoint(store, endpoint)` returns the protocols to
+register on our own iroh `Router`. We ran the trial on it (PR 3461 at `12cb4f3`)
+with the endpoint settings of PR 17: no address lookup, 4 streams, the device
+key as node key, relays off. All checks passed, and a StreamBeam connection went
+over the same endpoint while the list stayed in sync. Debug build, one machine;
+not tried through a relay. It compiles with Rust 1.95.0 and iroh 1.7.0.
+
+What StreamBeam has to change for it, on top of PR 17:
+
+- **Router instead of our own accept loop.** `register` only takes a
+  `RouterBuilder`. Our `handle_client` becomes a protocol handler, and "refuse
+  while not accepting connections" becomes its incoming filter.
+- **One endpoint that stays open.** The viewer now makes one per connection, and
+  the host one each time internet access is turned on. Two endpoints with one
+  key would compete for the same relay. Call `peer::stop()` before closing it.
+- **Also without internet access.** The list has to sync at home too, so the
+  endpoint must run with relays off when internet access is off.
+- **Addresses come from us.** Without address lookup Atomic only knows what we
+  give it: pass the relay and addresses from the pairing link to
+  `peer::add_endpoint_addr`.
+- **Two keys on a computer.** The app has one key as a host and another as a
+  viewer, and Atomic allows one node per process. Sync with the host key, and
+  give the viewer key its own right on the list.
+- **Strangers.** Anyone who knows our node key can open the Atomic protocol.
+  Atomic answers nothing but an error before a signed proof of identity. To keep
+  our own rule (nothing before `Hello`) equally strict, an iroh `EndpointHooks`
+  can close those connections for keys that are not on the list. Not tried yet.
 
 ## Steps
 
