@@ -48,3 +48,10 @@ ndk-sys = "0.6"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+# What ships. The linker drops what is never called; a release build takes a
+# little longer. Keep the root Cargo.toml the same. Not `opt-level = "s"`: that
+# could slow down FEC and the other loops of the stream.
+[profile.release]
+lto = "fat"
+codegen-units = 1

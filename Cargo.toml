@@ -43,3 +43,10 @@ base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 subtle = "2"
 serde_json = "1"
+
+# What ships. The linker drops what is never called; a release build takes a
+# little longer. Keep app/rust/Cargo.toml (a workspace of its own) the same. Not `opt-level = "s"`: that
+# could slow down FEC and the other loops of the stream.
+[profile.release]
+lto = "fat"
+codegen-units = 1
