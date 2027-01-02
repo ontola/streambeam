@@ -163,13 +163,36 @@ Windows program actually running, and size on Android and iOS.
 - **A stolen device with write access** can change the list until it is
   removed. That is why viewers get read access by default.
 - **Weight.** With our current release settings about 12 MB more download per
-  platform next to PR 17, with `small` about 4.4 MB (see Tested). The repo sets
-  no release profile yet. Turn on LTO first, and use `opt-level = "s"` only
-  where it does not slow down the stream.
+  platform next to PR 17, with `small` about 4.4 MB (see Tested). Turn on LTO
+  first, and use `opt-level = "s"` only where it does not slow down the stream.
 - **Beta.** Breaking changes are expected before 1.0 and part of what we need
   is labelled internal. Pin the version and keep all calls in `crates/account`.
 - **Two iroh endpoints** at first: Atomic starts its own. They need different
   node keys.
+
+## What the Atomic project says
+
+Their answer of 2027-01-02, from `develop` at `1b1fb59` and measured on Linux.
+None of this is built or planned yet. In their suggested order:
+
+1. **loro does not compile:** a bug in their crate. They can hold
+   `loro-internal`, `loro-common`, `loro-delta` and `loro-kv-store` at
+   `~1.18.0` too. Until then we hold all four ourselves, not only one.
+2. **Leave out aws-lc:** reqwest's `rustls` feature brings a second crypto
+   library next to ring. Without it the extra on top of iroh went from 4.0 to
+   3.4 MB (gzip, `small`). HTTPS was not tested in that build: it needs ring
+   installed as the default provider.
+3. **Our own iroh endpoint and relays:** not possible now.
+   `sync::peer::start` always makes its own endpoint with n0's relays. Syncing
+   outward over our endpoint works (`sync_drive_with_peer_using`), accepting
+   does not, because `AtomicHandler` is not public. It needs a start function
+   that takes an endpoint, and a public handler for our router. Both sides then
+   need the same iroh major version.
+4. **regex and HTTP**, only if size is still a problem. reqwest stays in our
+   build anyway, because iroh uses it. Rules in user schemas need a regex
+   engine.
+
+`db` and `iroh` already is the smallest set of features.
 
 ## Steps
 
