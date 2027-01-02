@@ -26,3 +26,16 @@ iroh = { version = "1.7", default-features = false, features = ["tls-ring", "por
 
 [profile.release]
 strip = true
+
+# As small as it gets without changing any code.
+[profile.small]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+# The same, without trading speed for size.
+[profile.lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

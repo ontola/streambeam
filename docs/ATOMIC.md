@@ -127,11 +127,21 @@ handshake in front of the list.
 | Removed phone rewrites its own copy of the list | still refused by both |
 | Laptop was off during the removal | **lets the phone in right after its start**, refuses it after 4 s |
 
-| Windows program, stripped | On disk | gzip |
-|---|---|---|
-| StreamBeam networking only | 7.0 MB | 3.0 MB |
-| with iroh, as in PR 17 | 19.3 MB | 8.2 MB |
-| with the list (`atomic_lib`) | 48.5 MB | 19.9 MB |
+Size of the trial program for Windows (stripped; gzip as an estimate of the
+download), with and without other build settings (2027-01-02):
+
+| | Current settings | `lto` | `small` |
+|---|---|---|---|
+| with iroh, as in PR 17 | 19.3 MB (8.2 gzip) | 8.8 MB (4.3 gzip) | 6.3 MB (3.2 gzip) |
+| with the list (`atomic_lib`) | 48.5 MB (19.9 gzip) | 22.6 MB (10.8 gzip) | 15.8 MB (7.6 gzip) |
+
+`lto` is fat LTO with one codegen unit; `small` adds `opt-level = "s"`. The
+`small` program passes the same checks as above, just as fast. It was not tried
+with video, and "s" may slow down FEC and other hot loops.
+
+In the `small` build, code of `atomic_lib` itself is about 1.9 MB, Loro 1.5,
+HTTP 0.6 (iroh uses it too), redb 0.5 and regex 0.4 (Linux, before
+compression). Unused parts such as search are already left out by the linker.
 
 A first Windows build took 4.6 minutes on 4 cores, and it builds with our Rust
 1.95.0. `atomic_lib` 0.42.6 does **not** compile with the newest `loro` crates
@@ -152,9 +162,10 @@ Windows program actually running, and size on Android and iOS.
   host must close it when the list changes.
 - **A stolen device with write access** can change the list until it is
   removed. That is why viewers get read access by default.
-- **Weight.** About 12 MB more download per platform next to PR 17 (see
-  Tested). It brings a whole data engine, search included, for a short list.
-  Ask for a smaller feature set in atomic_lib.
+- **Weight.** With our current release settings about 12 MB more download per
+  platform next to PR 17, with `small` about 4.4 MB (see Tested). The repo sets
+  no release profile yet. Turn on LTO first, and use `opt-level = "s"` only
+  where it does not slow down the stream.
 - **Beta.** Breaking changes are expected before 1.0 and part of what we need
   is labelled internal. Pin the version and keep all calls in `crates/account`.
 - **Two iroh endpoints** at first: Atomic starts its own. They need different
